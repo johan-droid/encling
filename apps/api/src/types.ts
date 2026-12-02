@@ -1,0 +1,26 @@
+export interface Env {
+  DB: D1Database;
+  JWT_PRIVATE_KEY: string;
+  JWT_PUBLIC_KEY: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  QUOTA_BYTES: string;
+  AUTH_RATE_LIMITER?: RateLimit;
+  SESSION_RATE_LIMITER?: RateLimit;
+}
+
+export interface Variables {
+  userId: string;
+  deviceId?: string;
+}
+
+export interface RateLimit {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export type AppContext = {
+  Bindings: Env;
+  Variables: Variables;
+};

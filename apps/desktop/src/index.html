@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Encling VPN</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <h1>Encling</h1>
+      <span id="status-badge" class="badge">Signed out</span>
+    </header>
+
+    <section id="view-signed-out" class="card">
+      <p>Sign in with an invite code to connect.</p>
+      <input id="invite-input" type="text" placeholder="Invite code (new users)" />
+      <div class="row">
+        <button id="btn-google" class="primary">Sign in with Google</button>
+        <button id="btn-github">Sign in with GitHub</button>
+      </div>
+    </section>
+
+    <section id="view-main" class="card hidden">
+      <label for="region-select">Region</label>
+      <select id="region-select"></select>
+
+      <label class="toggle">
+        <input id="killswitch-toggle" type="checkbox" />
+        <span>Kill switch (block traffic if tunnel drops)</span>
+      </label>
+
+      <div id="metrics" class="metrics hidden">
+        <span id="metric-time">00:00</span>
+        <span id="metric-data">0 B</span>
+      </div>
+
+      <p id="error-box" class="error hidden"></p>
+
+      <button id="btn-connect" class="primary">Connect</button>
+      <button id="btn-disconnect" class="hidden">Disconnect</button>
+      <button id="btn-signout" class="ghost">Sign out</button>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

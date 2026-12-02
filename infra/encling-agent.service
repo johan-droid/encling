@@ -1,0 +1,18 @@
+[Unit]
+Description=Encling WireGuard Node Agent
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+Requires=wg-quick@wg0.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/encling-node-agent
+Environment=ENCLING_NODE_ID=n1
+Environment=ENCLING_API_URL=https://api.encling.app
+Environment=ENCLING_AGENT_KEY_PATH=/etc/encling/agent.key
+Environment=ENCLING_WG_IFACE=wg0
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

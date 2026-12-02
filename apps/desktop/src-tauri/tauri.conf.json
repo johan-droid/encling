@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Encling",
+  "version": "0.1.0",
+  "identifier": "app.encling.desktop",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Encling VPN",
+        "width": 420,
+        "height": 640,
+        "resizable": false
+      }
+    ]
+  }
+}

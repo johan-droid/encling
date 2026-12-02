@@ -1,0 +1,29 @@
+name: API CI
+
+on:
+  pull_request:
+    paths:
+      - "apps/api/**"
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "apps/api/**"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx wrangler d1 migrations apply encling --local --persist-to=.wrangler-ci <<< "y"

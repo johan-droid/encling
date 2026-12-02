@@ -1,0 +1,12 @@
+name = "encling-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+QUOTA_BYTES = "21474836480"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "encling"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

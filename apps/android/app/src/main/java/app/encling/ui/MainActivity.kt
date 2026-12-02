@@ -1,0 +1,178 @@
+package app.encling.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.net.VpnService
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.lifecycle.lifecycleScope
+import app.encling.auth.ApiClient
+import app.encling.auth.ApiException
+import app.encling.auth.AuthManager
+import app.encling.auth.KeyStoreCrypto
+import app.encling.auth.NodeInfo
+import app.encling.tunnel.EnclingTunnel
+import app.encling.tunnel.VpnState
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var crypto: KeyStoreCrypto
+    private lateinit var auth: AuthManager
+    private lateinit var api: ApiClient
+    private lateinit var tunnel: EnclingTunnel
+
+    private var pendingConnectAfterConsent: (() -> Unit)? = null
+
+    private val vpnConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingConnectAfterConsent?.invoke()
+        }
+        pendingConnectAfterConsent = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        crypto = KeyStoreCrypto(applicationContext)
+        auth = AuthManager(this, crypto)
+        api = ApiClient()
+        tunnel = EnclingTunnel(applicationContext, crypto)
+        tunnel.setInitialState(auth.isSignedIn())
+
+        handleOAuthIntent(intent)
+
+        setContent {
+            MaterialTheme {
+                val vpnState by tunnel.state.collectAsState()
+                var disclosureAccepted by remember {
+                    mutableStateOf(crypto.getPlain("disclosure_accepted") == "true")
+                }
+                var nodes by remember { mutableStateOf<List<NodeInfo>>(emptyList()) }
+                var selectedNode by remember { mutableStateOf<NodeInfo?>(null) }
+                var deviceId by remember { mutableStateOf(auth.getDeviceId()) }
+
+                LaunchedEffect(vpnState) {
+                    if (vpnState is VpnState.Ready && nodes.isEmpty()) {
+                        withAccessToken { token ->
+                            api.listNodes(token).onSuccess { list ->
+                                nodes = list
+                                if (selectedNode == null) {
+                                    selectedNode = list.firstOrNull { it.healthy }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                EnclingRootScreen(
+                    vpnState = vpnState,
+                    disclosureAccepted = disclosureAccepted,
+                    nodes = nodes,
+                    selectedNode = selectedNode,
+                    deviceId = deviceId,
+                    onAcceptDisclosure = {
+                        crypto.putPlain("disclosure_accepted", "true")
+                        disclosureAccepted = true
+                    },
+                    onSignIn = { provider, invite ->
+                        auth.startOAuth(provider, invite)
+                    },
+                    onSelectNode = { selectedNode = it },
+                    onRefreshNodes = {
+                        lifecycleScope.launch {
+                            withAccessToken { token ->
+                                api.listNodes(token).onSuccess { nodes = it }
+                            }
+                        }
+                    },
+                    onConnect = {
+                        val node = selectedNode ?: return@EnclingRootScreen
+                        val startConnect = {
+                            lifecycleScope.launch {
+                                connectToNode(node) { newDeviceId -> deviceId = newDeviceId }
+                            }
+                            Unit
+                        }
+                        val prepIntent = VpnService.prepare(this)
+                        if (prepIntent != null) {
+                            pendingConnectAfterConsent = startConnect
+                            vpnConsentLauncher.launch(prepIntent)
+                        } else {
+                            startConnect()
+                        }
+                    },
+                    onDisconnect = {
+                        lifecycleScope.launch { tunnel.disconnect() }
+                    },
+                    onRemoveDevice = {
+                        val id = deviceId ?: return@EnclingRootScreen
+                        lifecycleScope.launch {
+                            withAccessToken { token ->
+                                api.deleteDevice(token, id).onSuccess {
+                                    crypto.putPlain("device_id", "")
+                                    deviceId = null
+                                }
+                            }
+                        }
+                    },
+                    onSignOut = {
+                        lifecycleScope.launch {
+                            tunnel.disconnect()
+                            auth.signOut()
+                            tunnel.setInitialState(false)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "app.encling" || data.host == "encling.app") {
+            lifecycleScope.launch {
+                auth.handleCallback(data, api).onSuccess {
+                    tunnel.setInitialState(true)
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> withAccessToken(block: suspend (String) -> Result<T>): Result<T> {
+        val token = auth.getAccessToken() ?: return Result.failure(IllegalStateException("No access token"))
+        val first = block(token)
+        val err = first.exceptionOrNull()
+        if (err is ApiException && err.code == "token_expired") {
+            val refreshed = auth.refreshSession(api).getOrElse { return Result.failure(it) }
+            return block(refreshed)
+        }
+        return first
+    }
+
+    private suspend fun connectToNode(node: NodeInfo, onDeviceRegistered: (String) -> Unit) {
+        var devId = auth.getDeviceId()?.takeIf { it.isNotBlank() }
+        if (devId == null) {
+            val pubKey = tunnel.getOrCreateKeyPair().publicKey.toBase64()
+            val regResult = withAccessToken { token -> api.registerDevice(token, pubKey) }
+            devId = regResult.getOrElse { return }
+            auth.setDeviceId(devId)
+            onDeviceRegistered(devId)
+        }
+
+        val session = withAccessToken { token ->
+            api.createSession(token, devId, node.id)
+        }.getOrElse { return }
+
+        tunnel.connect(node.region, session)
+    }
+}

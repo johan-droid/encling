@@ -1,0 +1,28 @@
+name: Android CI
+
+on:
+  pull_request:
+    paths:
+      - "apps/android/**"
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "apps/android/**"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: gradle testDebugUnitTest lintDebug
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gradle assembleRelease

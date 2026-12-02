@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars
+target/
+dist/
+build/
+.gradle/
+*.apk
+*.aab
+*.key
+.env
+.DS_Store
