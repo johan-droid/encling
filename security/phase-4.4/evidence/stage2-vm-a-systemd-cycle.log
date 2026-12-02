@@ -1,0 +1,45 @@
+=== VM A systemd cycle journal ===
+Dec 02 18:39:24 encling-node-vm systemd[1]: unbound.service: Found ordering cycle on wg-quick@wg0.service/start
+Dec 02 18:39:24 encling-node-vm systemd[1]: unbound.service: Job wg-quick@wg0.service/start deleted to break ordering cycle starting with unbound.service/start
+Dec 02 18:39:24 encling-node-vm systemd[1]: Created slice system-wg\x2dquick.slice - Slice /system/wg-quick.
+Dec 02 18:39:55 encling-node-vm qemu-ga[674]: info: guest-exec called: "/bin/bash -lc hostname && systemctl is-active wg-quick@wg0 nftables unbound encling-agent.service"
+                                                systemctl is-enabled wg-quick@wg0 nftables unbound encling-agent.service || true
+                                                systemctl status wg-quick@wg0 encling-agent.service --no-pager || true
+                                                journalctl -u wg-quick@wg0 -u encling-agent.service -b --no-pager || true
+                                                systemctl is-active wg-quick@wg0 encling-agent.service || true
+                                                journalctl -b --no-pager | grep -E "wg-quick|encling-agent|cycle|ordering|Deleted" || true
+                                                echo "=== wg-quick@wg0.service ==="
+                                                systemctl cat wg-quick@wg0.service
+                                                echo "=== encling-agent.service ==="
+                                                systemctl cat encling-agent.service
+                                                journalctl -b --no-pager | grep -E "wg-quick|encling-agent|ordering cycle" || true
+                                                echo "=== systemctl status wg-quick@wg0 encling-agent ==="
+                                                systemctl status wg-quick@wg0 encling-agent.service --no-pager || true
+=== /etc/systemd/system/unbound.service.d/encling.conf ===
+[Unit]
+After=wg-quick@wg0.service
+Wants=wg-quick@wg0.service
+=== systemctl status wg-quick@wg0 encling-agent ===
+○ wg-quick@wg0.service - WireGuard via wg-quick(8) for wg0
+     Loaded: loaded (/usr/lib/systemd/system/wg-quick@.service; enabled; preset: enabled)
+     Active: inactive (dead)
+       Docs: man:wg-quick(8)
+             man:wg(8)
+             https://www.wireguard.com/
+             https://www.wireguard.com/quickstart/
+             https://git.zx2c4.com/wireguard-tools/about/src/man/wg-quick.8
+             https://git.zx2c4.com/wireguard-tools/about/src/man/wg.8
+
+○ encling-agent.service - Encling WireGuard Node Agent
+     Loaded: loaded (/etc/systemd/system/encling-agent.service; enabled; preset: enabled)
+     Active: inactive (dead)
+                                                journalctl -b --no-pager | grep -i "ordering cycle" || echo "NO_ORDERING_CYCLE"
+UNCONN 0      0            10.8.0.1:53         0.0.0.0:*    users:(("unbound",pid=716,fd=3))         
+UNCONN 0      0          127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=567,fd=16))
+UNCONN 0      0       127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=567,fd=14))
+UNCONN 0      0             0.0.0.0:51820      0.0.0.0:*                                             
+UNCONN 0      0                [::]:51820         [::]:*                                             
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820

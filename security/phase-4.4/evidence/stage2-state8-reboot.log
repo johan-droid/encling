@@ -1,0 +1,66 @@
+================ STATE 8: CLIENT VM B REBOOT WITH STRICT KS ARMED ================
+--- pre-reboot helper-state.json ---
+{"killswitch":true,"active_endpoint":"10.99.0.10:51820","active_tunnel_ip":"10.8.0.2","prior_win_policies":null}
+--- Triggering VM B reboot via QGA ---
+VM B rebooted and encling-helper.service is active!
+--- Verify SSH over ens3 (127.0.0.1:2222) REMAINS BLOCKED after VM B reboot! ---
+Connection timed out during banner exchange
+POST_REBOOT_SSH_RESULT=BLOCKED_AS_DESIGNED
+--- post-reboot systemd unit & journal ---
+● encling-helper.service - Encling Privileged Tunnel Helper
+     Loaded: loaded (/etc/systemd/system/encling-helper.service; enabled; preset: enabled)
+     Active: active (running) since Wed 2026-12-02 18:46:15 UTC; 7s ago
+    Process: 431 ExecStartPre=/usr/local/bin/encling-helper --recover-firewall (code=exited, status=0/SUCCESS)
+   Main PID: 461 (encling-helper)
+      Tasks: 1 (limit: 1107)
+     Memory: 2.6M (peak: 4.5M)
+        CPU: 11ms
+     CGroup: /system.slice/encling-helper.service
+             └─461 /usr/local/bin/encling-helper
+
+Dec 02 18:46:15 encling-client-vm systemd[1]: Starting encling-helper.service - Encling Privileged Tunnel Helper...
+Dec 02 18:46:15 encling-client-vm systemd[1]: Started encling-helper.service - Encling Privileged Tunnel Helper.
+Dec 02 18:46:15 encling-client-vm systemd[1]: Starting encling-helper.service - Encling Privileged Tunnel Helper...
+Dec 02 18:46:15 encling-client-vm systemd[1]: Started encling-helper.service - Encling Privileged Tunnel Helper.
+--- post-reboot firewall, routes, state, helper status ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32766:	from all lookup main
+{"killswitch":true,"active_endpoint":"10.99.0.10:51820","active_tunnel_ip":"10.8.0.2","prior_win_policies":null}
+{"ok": true, "state": "disconnected"}
+--- post-reboot blocked traffic attempts ---
+curl: (28) Resolving timed out after 3002 milliseconds
+;; communications error to 127.0.0.53#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 example.com
+;; global options: +cmd
+;; no servers could be reached
+;; Connection to 1.1.1.1#53(1.1.1.1) for example.com failed: timed out.
+;; no servers could be reached
+curl: (28) Resolving timed out after 3001 milliseconds
+--- post-reboot tcpdump ens3 ---
+reading from file /tmp/s2_8_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- post-reboot tcpdump ens4 ---
+reading from file /tmp/s2_8_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:46:27.851390 IP6 fe80::5054:ff:fe10:9910 > ff02::2: ICMP6, router solicitation, length 16
+--- Reconnect after reboot without lowering kill switch ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237195, "rx": 92, "tx": 180}
+post_reboot_reconnected_https=200
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}

@@ -74,16 +74,13 @@ sed "s/__EXT_IF__/${EXT_IF}/g" "${SCRIPT_DIR}/nftables.conf.tmpl" >/etc/nftables
 chmod 0644 /etc/nftables.conf
 nft -c -f /etc/nftables.conf
 
-# 6. Install and validate Unbound configuration + wg0 boot ordering.
+# 6. Install and validate Unbound configuration (uses ip-freebind: yes; avoid After=wg-quick@wg0.service
+# because wg-quick@.service runs After=nss-lookup.target and unbound.service runs Before=nss-lookup.target).
 install -d -m 0755 /etc/unbound/unbound.conf.d
 cp "${SCRIPT_DIR}/unbound.conf" /etc/unbound/unbound.conf.d/encling.conf
 chmod 0644 /etc/unbound/unbound.conf.d/encling.conf
-install -d -m 0755 /etc/systemd/system/unbound.service.d
-cat >/etc/systemd/system/unbound.service.d/encling.conf <<'EOF'
-[Unit]
-After=wg-quick@wg0.service
-Wants=wg-quick@wg0.service
-EOF
+rm -f /etc/systemd/system/unbound.service.d/encling.conf
+rmdir /etc/systemd/system/unbound.service.d 2>/dev/null || true
 unbound-checkconf
 
 # 7. Generate and protect node-agent Ed25519 keypair + state dir.
@@ -120,11 +117,14 @@ cp "${SCRIPT_DIR}/encling-agent.service" /etc/systemd/system/encling-agent.servi
 chmod 0644 /etc/systemd/system/encling-agent.service
 systemctl daemon-reload
 
-# 9. Enable and start services, then verify.
-systemctl enable --now nftables
-systemctl enable --now wg-quick@wg0
-systemctl enable --now unbound
-systemctl enable --now encling-agent.service
+# 9. Enable and start/restart services so updated configs take effect, then verify.
+systemctl enable wg-quick@wg0
+if ! systemctl is-active --quiet wg-quick@wg0; then
+  systemctl start wg-quick@wg0
+fi
+systemctl enable nftables && systemctl restart nftables
+systemctl enable unbound && systemctl restart unbound
+systemctl enable encling-agent.service && systemctl restart encling-agent.service
 
 "${SCRIPT_DIR}/verify-node.sh"
 echo "Provisioning complete. Enroll this node using infra/enroll-node.sh (never commit /etc/encling/agent.key or /etc/wireguard/server.key)."

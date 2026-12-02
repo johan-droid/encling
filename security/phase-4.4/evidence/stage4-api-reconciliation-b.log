@@ -1,0 +1,139 @@
+================ STAGE 4B: LIVE REVOCATION, IDEMPOTENCY, SUSPENSION & HELPER FIX ================
+--- 1. Re-run DELETE /v1/devices/:id on FIXED API & observe node-agent peer removal ---
+Deleting device dev_kFVffc0ZGKWMAPUZ...
+{"ok":true}
+HTTP_STATUS=200
+--- Wait up to 20s for encling-agent.service to remove peer from wg0 ---
+Peer removed by agent after 9s!
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+{"id":"n1","region":"lab-local","healthy":true,"lastSeen":1796237740,"load":0,"seq":16,"activeLeases":0,"monthlyEgressBytes":4542984}
+--- Verify VM B lost tunnel access & cannot re-create session for revoked device ---
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+
+--- 10.8.0.1 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+PING_BLOCKED_AFTER_REVOKE
+curl: (28) Connection timed out after 4002 milliseconds
+CURL_FAILED_AFTER_REVOKE
+{"error":{"code":"bad_request","message":"Device not found"}}
+REVOKE_SESSION_RETRY_HTTP=400
+{"ok": true, "state": "disconnected"}
+--- 2. Test duplicate seq, stale seq, and nonce replay directly against /v1/agent/sync ---
+node:fs:483
+    return binding.readFileUtf8(path, stringToFlags(options.flag));
+                   ^
+
+Error: ENOENT: no such file or directory, open '/etc/encling/client.pub'
+    at Object.readFileSync (node:fs:483:20)
+    at sendSync ([eval]:16:78)
+    at [eval]:30:43
+    at [eval]:35:7
+    at [eval]:36:6
+    at runScriptInThisContext (node:internal/vm:219:10)
+    at node:internal/process/execution:451:12
+    at [eval]-wrapper:6:24
+    at runScriptInContext (node:internal/process/execution:449:60)
+    at evalFunction (node:internal/process/execution:283:30) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/etc/encling/client.pub'
+}
+
+Node.js v24.22.1
+Before sync test node.seq= 16 usage= [Object: null prototype] {
+  user_id: 'usr_lab_1',
+  month: '2026-12',
+  bytes: 4542984
+}
+--- 2. Test duplicate seq, stale seq, and nonce replay directly against /v1/agent/sync ---
+Before sync test node.seq= 17 usage= [Object: null prototype] {
+  user_id: 'usr_lab_1',
+  month: '2026-12',
+  bytes: 4542984
+}
+Duplicate seq: {
+  status: 200,
+  body: '{"ackSeq":17,"applied":false,"reason":"duplicate","peers":[]}'
+}
+Nonce replay: {
+  status: 401,
+  body: '{"error":{"code":"bad_request","message":"Nonce already used"}}'
+}
+Stale seq (1): {
+  status: 200,
+  body: '{"ackSeq":17,"applied":false,"reason":"stale_sequence","peers":[]}'
+}
+After sync test usage= [Object: null prototype] {
+  user_id: 'usr_lab_1',
+  month: '2026-12',
+  bytes: 4542984
+}
+--- 3. Test suspended user enforcement + peer removal ---
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 148}
+
+--- Wait up to 20s for usr_lab_2 peer on VM A wg0, verify ping, then SUSPEND usr_lab_2 ---
+usr_lab_2 peer added after 1s
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  allowed ips: 10.8.0.2/32
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+
+--- 10.8.0.1 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+--- 3b. Re-verify usr_lab_2 tunnel ping, then SUSPEND usr_lab_2 & check enforcement ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237785, "rx": 92, "tx": 180}
+
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+64 bytes from 10.8.0.1: icmp_seq=1 ttl=64 time=0.536 ms
+64 bytes from 10.8.0.1: icmp_seq=2 ttl=64 time=1.06 ms
+64 bytes from 10.8.0.1: icmp_seq=3 ttl=64 time=1.01 ms
+
+--- 10.8.0.1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2025ms
+rtt min/avg/max/mdev = 0.536/0.867/1.055/0.234 ms
+{"ok": true, "state": "connected", "lastHandshake": 1796237785, "rx": 476, "tx": 564}
+--- Suspending usr_lab_2 in API DB ---
+Suspended user peer removed from wg0 after 14s!
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+--- Protected /v1/nodes with suspended user token ---
+{"error":{"code":"account_suspended","message":"Account is suspended"}}
+SUSP_NODES_HTTP=403
+--- /v1/sessions with suspended user token ---
+{"error":{"code":"account_suspended","message":"Account is suspended"}}
+SUSP_SESS_HTTP=403
+--- /v1/auth/refresh with suspended user refresh token ---
+{"error":{"code":"account_suspended","message":"Account is suspended"}}
+SUSP_REFRESH_HTTP=403
+--- Tunnel ping after suspended peer removal ---
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+
+--- 10.8.0.1 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+PING_BLOCKED_AFTER_SUSPEND
+{"ok": true, "state": "disconnected"}
+--- 4. Live verify Stage 3 helper fix (missing helper-state.json + disconnect clears encling_ks) ---
+{"ok": true, "state": "disconnected"}
+--- before disconnect (encling_ks present in kernel despite missing state file) ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+	}
+}
+{"ok": true, "state": "disconnected"}
+--- after disconnect (must be empty!) ---

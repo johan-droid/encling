@@ -58,18 +58,25 @@ deviceRoutes.delete("/:id", async (c) => {
   const userId = c.get("userId");
   const deviceId = c.req.param("id");
 
-  const deleted = await c.env.DB.prepare(
-    "DELETE FROM devices WHERE id = ?1 AND user_id = ?2 RETURNING id"
+  const existing = await c.env.DB.prepare(
+    "SELECT id FROM devices WHERE id = ?1 AND user_id = ?2"
   )
     .bind(deviceId, userId)
     .first<{ id: string }>();
 
-  if (!deleted) {
+  if (!existing) {
     return c.json({ error: { code: "bad_request", message: "Device not found" } }, 404);
   }
 
+  // Delete dependent leases before deleting the device row to satisfy foreign key constraints.
   await c.env.DB.prepare("DELETE FROM leases WHERE device_id = ?1")
     .bind(deviceId)
+    .run();
+
+  await c.env.DB.prepare(
+    "DELETE FROM devices WHERE id = ?1 AND user_id = ?2"
+  )
+    .bind(deviceId, userId)
     .run();
 
   return c.json({ ok: true });

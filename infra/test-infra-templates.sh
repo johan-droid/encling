@@ -37,6 +37,10 @@ grep -q 'Before=network-pre.target' "$HELPER_UNIT"
 grep -q 'ExecStartPre=/usr/local/bin/encling-helper --recover-firewall' "$HELPER_UNIT"
 grep -q 'ENCLING_HELPER_STATE_PATH=/var/lib/encling/helper-state.json' "$HELPER_UNIT"
 grep -q 'ip-freebind: yes' "${ROOT}/infra/unbound.conf"
+if grep -q '^After=wg-quick@wg0\.service' "${ROOT}/infra/provision-node.sh"; then
+  echo "error: unbound After=wg-quick@wg0.service creates a systemd ordering cycle with nss-lookup.target" >&2
+  exit 1
+fi
 
 echo "4. Checking git-tracked files for leaked private keys or secrets..."
 if git -C "$ROOT" grep -nE "BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY" -- ':!apps/api/test/*' ':!infra/gen-keys.mjs'; then

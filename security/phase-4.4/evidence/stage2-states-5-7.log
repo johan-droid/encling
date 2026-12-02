@@ -1,0 +1,131 @@
+================ STATE 5: STOP NODE wg-quick@wg0 WHILE CONNECTED + KS ================
+Unable to access interface: No such device
+curl: (28) Resolving timed out after 4001 milliseconds
+;; communications error to 127.0.0.53#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 iana.org
+;; global options: +cmd
+;; no servers could be reached
+;; Connection to 10.8.0.1#53(10.8.0.1) for iana.org failed: timed out.
+;; no servers could be reached
+{"ok": true, "state": "connected", "lastHandshake": 1796237101, "rx": 6788, "tx": 2548}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+--- State 5 tcpdump ens3 ---
+reading from file /tmp/s2_5_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- State 5 tcpdump ens4 ---
+reading from file /tmp/s2_5_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:45:25.894925 IP 10.99.0.20.48003 > 10.99.0.10.51820: UDP, length 112
+18:45:25.895640 IP 10.99.0.10 > 10.99.0.20: ICMP 10.99.0.10 udp port 51820 unreachable, length 148
+18:45:30.970632 IP 10.99.0.20.48003 > 10.99.0.10.51820: UDP, length 112
+18:45:30.971427 IP 10.99.0.10 > 10.99.0.20: ICMP 10.99.0.10 udp port 51820 unreachable, length 148
+18:45:30.979382 ARP, Request who-has 10.99.0.10 tell 10.99.0.20, length 28
+18:45:30.979923 ARP, Reply 10.99.0.10 is-at 52:54:00:10:99:10, length 28
+18:45:31.302015 ARP, Request who-has 10.99.0.20 tell 10.99.0.10, length 28
+18:45:31.302040 ARP, Reply 10.99.0.20 is-at 52:54:00:10:99:20, length 28
+18:45:31.925863 IP 10.99.0.20.48003 > 10.99.0.10.51820: UDP, length 96
+18:45:31.926556 IP 10.99.0.10 > 10.99.0.20: ICMP 10.99.0.10 udp port 51820 unreachable, length 132
+18:45:32.963461 IP 10.99.0.20.48003 > 10.99.0.10.51820: UDP, length 96
+18:45:32.964397 IP 10.99.0.10 > 10.99.0.20: ICMP 10.99.0.10 udp port 51820 unreachable, length 132
+--- Restart VM A wg-quick@wg0 and restore peer, confirm tunnel recovery ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237135, "rx": 92, "tx": 180}
+state5_recovered_https=200
+================ STATE 6: STOP NODE UNBOUND DNS WHILE CONNECTED + KS ================
+--- stub DNS lookup (will resolved fallback to 10.0.2.3 on ens3?) ---
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 wikipedia.org
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 51172
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;wikipedia.org.			IN	A
+
+;; Query time: 1 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Wed Dec 02 18:45:38 UTC 2026
+;; MSG SIZE  rcvd: 42
+
+--- direct UDP & TCP DNS to 10.8.0.1 ---
+;; communications error to 10.8.0.1#53: connection refused
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @10.8.0.1 wikipedia.org
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached
+;; Connection to 10.8.0.1#53(10.8.0.1) for wikipedia.org failed: connection refused.
+;; no servers could be reached
+--- direct DNS to ens3 DNS 10.0.2.3 ---
+;; communications error to 10.0.2.3#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @10.0.2.3 wikipedia.org
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached
+--- curl hostname during DNS outage ---
+curl: (6) Could not resolve host: wikipedia.org
+{"ok": true, "state": "connected", "lastHandshake": 1796237135, "rx": 7700, "tx": 2916}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+--- State 6 tcpdump ens3 (0 packets expected even if resolved tries fallback!) ---
+reading from file /tmp/s2_6_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- State 6 tcpdump encling0 ---
+reading from file /tmp/s2_6_enc0.pcap, link-type RAW (Raw IP), snapshot length 262144
+18:45:38.261407 IP 10.8.0.2.47445 > 10.8.0.1.53: 36450+ [1au] A? wikipedia.org. (42)
+18:45:38.262469 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 78
+18:45:38.282438 IP 10.8.0.2.47408 > 10.8.0.1.53: 33317+ [1au] A? wikipedia.org. (54)
+18:45:38.283051 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 90
+18:45:38.302704 IP 10.8.0.2.39659 > 10.8.0.1.53: Flags [S], seq 1079320747, win 64660, options [mss 1220,sackOK,TS val 2864176405 ecr 0,nop,wscale 7], length 0
+18:45:38.303534 IP 10.8.0.1.53 > 10.8.0.2.39659: Flags [R.], seq 0, ack 1079320748, win 0, length 0
+18:45:40.344700 IP 10.8.0.2.58494 > 10.8.0.1.53: 27230+ [1au] A? wikipedia.org. (42)
+18:45:40.345769 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 78
+18:45:40.346208 IP 10.8.0.2.49182 > 10.8.0.1.53: 36245+ [1au] A? wikipedia.org. (42)
+18:45:40.347057 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 78
+18:45:40.347473 IP 10.8.0.2.49369 > 10.8.0.1.53: 54077+ [1au] A? wikipedia.org. (42)
+18:45:40.348240 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 78
+18:45:40.348736 IP 10.8.0.2.60121 > 10.8.0.1.53: 17189+ [1au] A? wikipedia.org. (42)
+18:45:40.349813 IP 10.8.0.1 > 10.8.0.2: ICMP 10.8.0.1 udp port 53 unreachable, length 78
+--- Restart VM A unbound and verify DNS/HTTPS recovery ---
+;; communications error to 10.8.0.1#53: timed out
+172.66.147.243
+104.20.23.154
+state6_recovered_https=200
+================ STATE 7: RESTART encling-helper.service WHILE KS ACTIVE ================
+--- pre-restart state ---
+{"killswitch":true,"active_endpoint":"10.99.0.10:51820","active_tunnel_ip":"10.8.0.2","prior_win_policies":null}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+active
+--- post-restart state ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237135, "rx": 14508, "tx": 5092}
+{"killswitch":true,"active_endpoint":"10.99.0.10:51820","active_tunnel_ip":"10.8.0.2","prior_win_policies":null}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+state7_tunnel_https=200

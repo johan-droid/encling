@@ -1,0 +1,14 @@
+Created symlink /etc/systemd/system/multi-user.target.wants/encling-helper.service → /etc/systemd/system/encling-helper.service.
+active
+CLIENT_PUB=HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+-rw-r----- 1 root root 64 Dec  2 17:54 /run/encling-helper.token
+srw-rw---- 1 root root  0 Dec  2 17:54 /run/encling.sock
+SERVER_PUB=8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+Key is not the correct length or format: `HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho'
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  allowed ips: 10.8.0.2/32

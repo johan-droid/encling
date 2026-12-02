@@ -1,0 +1,101 @@
+=== HOST NETWORK BASELINE ===
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+wlo1             UP             50:5a:65:9e:20:a9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+docker0          DOWN           12:ee:fa:39:fc:ae <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+br-7ffdf53b10bc  UP             16:34:9a:39:5d:a8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br-9831e9a1c835  UP             46:31:64:d7:61:3a <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth72b7d7e@if2  UP             b2:1e:1d:78:52:5c <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth063e4de@if2  UP             e2:3c:2b:45:a3:76 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+default via 192.168.29.1 dev wlo1 proto dhcp src 192.168.29.96 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-9831e9a1c835 proto kernel scope link src 172.18.0.1 
+172.19.0.0/16 dev br-7ffdf53b10bc proto kernel scope link src 172.19.0.1 
+192.168.29.0/24 dev wlo1 proto kernel scope link src 192.168.29.96 metric 600 
+=== VM A BASELINE ===
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:210/64 fe80::5054:ff:fe10:210/64 
+ens4             UP             10.99.0.10/24 fe80::5054:ff:fe10:9910/64 
+wg0              UNKNOWN        10.8.0.1/24 
+default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 
+10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 
+10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.8.0.0/24 dev wg0 proto kernel scope link src 10.8.0.1 
+10.99.0.0/24 dev ens4 proto kernel scope link src 10.99.0.10 
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  endpoint: 10.99.0.20:47039
+  allowed ips: 10.8.0.2/32
+  latest handshake: 41 minutes, 12 seconds ago
+  transfer: 22.81 KiB received, 294.24 KiB sent
+table inet encling {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "wg0" udp dport 53 accept
+		iifname "wg0" tcp dport 53 accept
+		udp dport 53 drop
+		tcp dport 53 drop
+		iifname "ens3" udp dport 51820 accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		iifname "wg0" meta nfproto ipv6 drop
+		oifname "wg0" meta nfproto ipv6 drop
+		ct state established,related accept
+		iifname "wg0" oifname "wg0" drop
+		iifname "wg0" tcp dport 25 drop
+		iifname "wg0" oifname "ens3" accept
+	}
+
+	chain post {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "ens3" ip saddr 10.8.0.0/24 masquerade
+	}
+}
+active
+active
+active
+active
+=== VM B BASELINE ===
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:220/64 fe80::5054:ff:fe10:220/64 
+ens4             UP             10.99.0.20/24 fe80::5054:ff:fe10:9920/64 
+default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 
+10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 
+10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.99.0.0/24 dev ens4 proto kernel scope link src 10.99.0.20 
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32766:	from all lookup main
+Global
+         Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+
+Link 2 (ens3)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 10.0.2.3
+       DNS Servers: 10.0.2.3
+
+Link 3 (ens4)
+    Current Scopes: none
+         Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+active
+-rw-r----- 1 root root   64 Dec  2 17:54 /run/encling-helper.token
+srw-rw---- 1 root root    0 Dec  2 17:54 /run/encling.sock
+
+/var/lib/encling/:
+total 12
+drwxr-xr-x  2 root root 4096 Dec  2 17:56 .
+drwxr-xr-x 45 root root 4096 Dec  2 18:35 ..
+-rw-------  1 root root   93 Dec  2 17:56 helper-state.json

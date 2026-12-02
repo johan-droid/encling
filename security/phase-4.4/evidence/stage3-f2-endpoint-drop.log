@@ -1,0 +1,41 @@
+================ F2 CORRECTED: INSERT TOP-OF-CHAIN DROP UDP 51820 ON VM A ================
+{"ok": true, "state": "disconnected"}
+{"ok": true, "state": "connected", "lastHandshake": 1796237281, "rx": 92, "tx": 180}
+baseline_connected_https=200
+--- Insert drop BEFORE ct state established on VM A ---
+table inet encling {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "ens4" udp dport 51820 drop
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "wg0" udp dport 53 accept
+		iifname "wg0" tcp dport 53 accept
+		udp dport 53 drop
+		tcp dport 53 drop
+		iifname "ens3" udp dport 51820 accept
+	}
+}
+curl: (28) Resolving timed out after 4001 milliseconds
+;; communications error to 10.8.0.1#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @10.8.0.1 cloudflare.com
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached
+--- helper status while endpoint actually unreachable ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237281, "rx": 6756, "tx": 2484}
+--- F2c tcpdump ens3 (expect 0 packets) ---
+reading from file /tmp/s3_f2c_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:48:02.821813 IP6 fe80::2 > ff02::1: ICMP6, router advertisement, length 56
+--- F2c tcpdump ens4 (expect only WG UDP 51820 retries, 0 cleartext) ---
+reading from file /tmp/s3_f2c_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:48:03.173072 IP 10.99.0.20.36438 > 10.99.0.10.51820: UDP, length 112
+18:48:06.540508 ARP, Request who-has 10.99.0.10 tell 10.99.0.20, length 28
+18:48:06.541037 ARP, Reply 10.99.0.10 is-at 52:54:00:10:99:10, length 28
+18:48:07.183639 IP 10.99.0.20.36438 > 10.99.0.10.51820: UDP, length 128
+18:48:08.203114 IP 10.99.0.20.36438 > 10.99.0.10.51820: UDP, length 112
+--- Remove top-of-chain UDP 51820 drop on VM A & test automatic recovery ---
+f2c_auto_recovered_https=200
+{"ok": true, "state": "connected", "lastHandshake": 1796237281, "rx": 13884, "tx": 4852}
+{"ok": true, "state": "disconnected"}

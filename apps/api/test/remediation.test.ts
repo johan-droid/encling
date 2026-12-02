@@ -313,4 +313,80 @@ describe("API security & control-plane regressions", () => {
       .first<{ cnt: number }>();
     expect(remaining?.cnt).toBe(0);
   });
+
+  it("revokes an active device with lease without foreign-key constraint failure and drops peer on next sync", async () => {
+    const { env, jwtPrivPem, agentPrivKey, agentPubB64 } = await createTestEnv();
+    const now = Math.floor(Date.now() / 1000);
+
+    await env.DB.prepare(
+      "INSERT INTO users (id, email, provider, provider_sub, status, created_at) VALUES ('u_rev', 'rev@test', 'github', 'gh_rev', 'active', ?1)"
+    ).bind(now).run();
+    await env.DB.prepare(
+      "INSERT INTO nodes (id, region, endpoint, public_key, agent_key, last_seen, load, seq) VALUES ('n1', 'lab-local', '10.99.0.10', 'WG_NODE_PUB_KEY_123456789012345678901234567=', ?1, ?2, 0.1, 0)"
+    ).bind(agentPubB64, now).run();
+
+    const token = await accessToken(jwtPrivPem, "u_rev");
+    const devRes = await app.request(
+      "/v1/devices",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          publicKey: "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=",
+          platform: "linux",
+        }),
+      },
+      env
+    );
+    expect(devRes.status).toBe(201);
+    const { id: deviceId } = (await devRes.json()) as { id: string };
+
+    const sessRes = await app.request(
+      "/v1/sessions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ deviceId, nodeId: "n1" }),
+      },
+      env
+    );
+    expect(sessRes.status).toBe(200);
+
+    const delRes = await app.request(
+      `/v1/devices/${deviceId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      },
+      env
+    );
+    expect(delRes.status).toBe(200);
+
+    const retrySess = await app.request(
+      "/v1/sessions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ deviceId, nodeId: "n1" }),
+      },
+      env
+    );
+    expect(retrySess.status).toBe(400);
+
+    const body = JSON.stringify({ seq: 1, load: 0.1, usage: [] });
+    const headers = await signAgentRequest(agentPrivKey, "n1", now, "rev-nonce-1", body);
+    const syncRes = await app.request("/v1/agent/sync", { method: "POST", headers, body }, env);
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as { peers: unknown[] };
+    expect(syncJson.peers).toEqual([]);
+  });
 });

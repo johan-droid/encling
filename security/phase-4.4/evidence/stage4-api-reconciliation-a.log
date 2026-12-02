@@ -1,0 +1,108 @@
+================ STAGE 4A: NODE ENROLLMENT & LIVE API->AGENT->CLIENT ================
+--- 1. Start encling-agent.service & enroll node n1 via infra/enroll-node.sh ---
+{"id":"n1","region":"lab-local","enrolled":true}
+--- Wait up to 20s for encling-agent sync to reach healthy ---
+poll 1: {"id":"n1","region":"lab-local","healthy":false,"lastSeen":0,"load":0,"seq":0,"activeLeases":0,"monthlyEgressBytes":0}
+poll 2: {"id":"n1","region":"lab-local","healthy":true,"lastSeen":1796237523,"load":0.03,"seq":1,"activeLeases":0,"monthlyEgressBytes":0}
+--- 2. Seed PKCE auth_code (RFC 7636 >=43 char verifier) for usr_lab_1 & exchange via /v1/auth/token ---
+Seeded usr_lab_1 + PKCE auth_code
+--- 3. From VM B: /v1/auth/token -> /v1/nodes -> POST /v1/devices -> POST /v1/sessions ---
+--- GET /v1/nodes ---
+{"nodes":[{"id":"n1","region":"lab-local","load":0.03,"healthy":true}]}
+--- POST /v1/devices ---
+{"id":"dev_kFVffc0ZGKWMAPUZ"}
+--- POST /v1/sessions ---
+{"address":["10.8.0.2/32"],"dns":["10.8.0.1"],"peer":{"publicKey":"8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=","endpoint":"10.99.0.10:51820","allowedIps":["0.0.0.0/0","::/0"],"keepalive":25},"expiresAt":"2026-12-03T18:52:05.000Z"}
+--- 4. Wait for VM A encling-agent to reconcile lease peer onto wg0 (no manual wg set!) ---
+Reconciled after 14s:
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  allowed ips: 10.8.0.2/32
+{"id":"n1","region":"lab-local","healthy":true,"lastSeen":1796237539,"load":0.02,"seq":2,"activeLeases":1,"monthlyEgressBytes":0}
+{
+  "next_seq": 3,
+  "last_acked": {},
+  "expiries": {
+    "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=": 1796323925
+  },
+  "pending_event": null
+}
+--- 5. Connect VM B using EXACT config returned by POST /v1/sessions ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237540, "rx": 92, "tx": 180}
+
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+64 bytes from 10.8.0.1: icmp_seq=1 ttl=64 time=0.852 ms
+64 bytes from 10.8.0.1: icmp_seq=2 ttl=64 time=1.11 ms
+
+--- 10.8.0.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1015ms
+rtt min/avg/max/mdev = 0.852/0.983/1.114/0.131 ms
+api_reconciled_https=200
+{"ok": true, "state": "connected", "lastHandshake": 1796237540, "rx": 7076, "tx": 2468}
+--- 6. Wait 16s for usage reporting sync & test node-agent restart + stale_sequence recovery ---
+--- health + DB usage_month after traffic sync ---
+{"id":"n1","region":"lab-local","healthy":true,"lastSeen":1796237554,"load":0.02,"seq":3,"activeLeases":1,"monthlyEgressBytes":10168}
+usage_month: [
+  [Object: null prototype] {
+    user_id: 'usr_lab_1',
+    month: '2026-12',
+    bytes: 10168
+  }
+]
+--- restart encling-agent.service & confirm peer + seq preserved ---
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  endpoint: 10.99.0.20:58030
+  allowed ips: 10.8.0.2/32
+  latest handshake: 20 seconds ago
+  transfer: 2.71 KiB received, 7.25 KiB sent
+{
+  "next_seq": 5,
+  "last_acked": {
+    "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=": [
+      2740,
+      7428
+    ]
+  },
+  "expiries": {
+    "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=": 1796323925
+  },
+  "pending_event": null
+}
+--- inject lost agent state (rm agent-state.json) & restart encling-agent to test stale_sequence recovery ---
+{
+  "next_seq": 5,
+  "last_acked": {
+    "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=": [
+      2772,
+      7428
+    ]
+  },
+  "expiries": {
+    "HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=": 1796323925
+  },
+  "pending_event": null
+}
+Dec 02 18:45:24 encling-node-vm systemd[1]: Stopped encling-agent.service - Encling WireGuard Node Agent.
+Dec 02 18:52:03 encling-node-vm systemd[1]: Started encling-agent.service - Encling WireGuard Node Agent.
+Dec 02 18:52:37 encling-node-vm systemd[1]: Stopping encling-agent.service - Encling WireGuard Node Agent...
+Dec 02 18:52:37 encling-node-vm systemd[1]: encling-agent.service: Deactivated successfully.
+Dec 02 18:52:37 encling-node-vm systemd[1]: Stopped encling-agent.service - Encling WireGuard Node Agent.
+Dec 02 18:52:37 encling-node-vm systemd[1]: Started encling-agent.service - Encling WireGuard Node Agent.
+Dec 02 18:52:39 encling-node-vm systemd[1]: Stopping encling-agent.service - Encling WireGuard Node Agent...
+Dec 02 18:52:39 encling-node-vm systemd[1]: encling-agent.service: Deactivated successfully.
+Dec 02 18:52:39 encling-node-vm systemd[1]: Stopped encling-agent.service - Encling WireGuard Node Agent.
+Dec 02 18:52:39 encling-node-vm systemd[1]: Started encling-agent.service - Encling WireGuard Node Agent.
+{"id":"n1","region":"lab-local","healthy":true,"lastSeen":1796237559,"load":0.02,"seq":4,"activeLeases":1,"monthlyEgressBytes":10168}
+--- 7. Attempt DELETE /v1/devices/:id against UNMODIFIED API (testing FK constraint bug!) ---
+Deleting device dev_kFVffc0ZGKWMAPUZ via API...
+Internal Server Error
+HTTP_STATUS=500

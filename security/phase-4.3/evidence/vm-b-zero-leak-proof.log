@@ -1,0 +1,7 @@
+{"ok": true, "state": "connected", "lastHandshake": 1796234210, "rx": 92, "tx": 180}
+tcpdump: listening on ens3, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+0 packets captured
+0 packets received by filter
+0 packets dropped by kernel
+reading from file /tmp/vmb-ens3-check.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+{"ok": true, "state": "disconnected"}

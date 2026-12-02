@@ -337,6 +337,15 @@ fn validate_config(cfg: &TunnelConfig) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_HANDSHAKE_AGE_SECS: u64 = 180;
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct WgStatusSnapshot {
     connected: bool,
@@ -345,7 +354,7 @@ struct WgStatusSnapshot {
     tx: u64,
 }
 
-fn parse_wg_status_dump(dump: &str) -> Option<WgStatusSnapshot> {
+fn parse_wg_status_dump(dump: &str, now_unix: u64) -> Option<WgStatusSnapshot> {
     for (idx, line) in dump.lines().enumerate() {
         if idx == 0 || line.trim().is_empty() {
             continue;
@@ -357,8 +366,11 @@ fn parse_wg_status_dump(dump: &str) -> Option<WgStatusSnapshot> {
         let last_handshake = parts[4].parse::<u64>().unwrap_or(0);
         let rx = parts[5].parse::<u64>().unwrap_or(0);
         let tx = parts[6].parse::<u64>().unwrap_or(0);
+        let fresh = last_handshake > 0
+            && now_unix >= last_handshake
+            && now_unix - last_handshake <= MAX_HANDSHAKE_AGE_SECS;
         return Some(WgStatusSnapshot {
-            connected: last_handshake > 0,
+            connected: fresh,
             last_handshake,
             rx,
             tx,
@@ -628,11 +640,9 @@ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(
     #[cfg(not(target_os = "windows"))]
     {
         cleanup_linux_networking(runner);
-        let ks_res = if state.killswitch {
-            remove_killswitch_rules_linux(runner)
-        } else {
-            Ok(())
-        };
+        // Always clear encling_ks idempotently on explicit disconnect so an orphaned firewall table
+        // cannot remain active if the persisted state file went missing across a restart.
+        let ks_res = remove_killswitch_rules_linux(runner);
         state.connected = false;
         state.killswitch = false;
         state.active_endpoint = None;
@@ -862,7 +872,7 @@ fn query_real_status(runner: &dyn NetRunner, state: &mut HelperState) -> HelperR
     let wg_bin = "wg";
 
     match runner.output(wg_bin, &["show", WG_IFACE, "dump"]) {
-        Ok(dump) => match parse_wg_status_dump(&dump) {
+        Ok(dump) => match parse_wg_status_dump(&dump, unix_now_secs()) {
             Some(snap) => {
                 state.connected = snap.connected;
                 HelperReply {
@@ -1348,13 +1358,13 @@ mod tests {
 
     impl FakeNetRunner {
         fn new(fail_on: Option<&str>) -> Self {
+            let fresh_ts = unix_now_secs().saturating_sub(10);
             Self {
                 fail_on: fail_on.map(|s| s.to_string()),
                 calls: RefCell::new(Vec::new()),
-                dump_output: RefCell::new(Ok(
-                    "priv\tpub\t51820\tfwmark\npeerPub\t(none)\t198.51.100.10:51820\t0.0.0.0/0\t1796225000\t12345\t67890\t25\n"
-                        .to_string(),
-                )),
+                dump_output: RefCell::new(Ok(format!(
+                    "priv\tpub\t51820\tfwmark\npeerPub\t(none)\t198.51.100.10:51820\t0.0.0.0/0\t{fresh_ts}\t12345\t67890\t25\n"
+                ))),
             }
         }
     }
@@ -1517,9 +1527,27 @@ mod tests {
         );
         assert!(reply.ok);
         assert_eq!(reply.state, "connected");
-        assert_eq!(reply.last_handshake, Some(1796225000));
+        assert!(reply.last_handshake.unwrap_or(0) > 0);
         assert_eq!(reply.rx, Some(12345));
         assert_eq!(reply.tx, Some(67890));
+
+        // Handshake older than MAX_HANDSHAKE_AGE_SECS must report "connecting", never "connected".
+        let stale_ts = unix_now_secs().saturating_sub(MAX_HANDSHAKE_AGE_SECS + 60);
+        *runner.dump_output.borrow_mut() = Ok(format!(
+            "priv\tpub\t51820\tfwmark\npeerPub\t(none)\t198.51.100.10:51820\t0.0.0.0/0\t{stale_ts}\t12345\t67890\t25\n"
+        ));
+        let stale = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Status,
+            },
+            &mut state,
+            true,
+        );
+        assert_eq!(stale.state, "connecting");
+        assert_eq!(stale.last_handshake, Some(stale_ts));
 
         // Handshake == 0 must report "connecting", never "connected".
         *runner.dump_output.borrow_mut() = Ok(
@@ -1703,6 +1731,32 @@ Firewall Policy                        BlockInbound,AllowOutbound\n"
         assert!(calls.iter().any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
         assert!(calls.iter().any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
         assert!(calls.iter().any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regression_missing_state_disconnect_clears_orphaned_killswitch() {
+        let dir = temp_dir_for_test("missing_state_disc");
+        let runner = FakeNetRunner::new(None);
+        // Simulate helper restart after helper-state.json went missing: state.killswitch == false.
+        let mut state = HelperState::new("tok".to_string(), dir.join("missing.json"));
+        recover_persisted_state(&runner, &mut state).unwrap();
+        assert!(!state.killswitch);
+
+        let reply = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Disconnect,
+            },
+            &mut state,
+            true,
+        );
+        assert!(reply.ok);
+        assert!(runner.calls.borrow().iter().any(|(c, s)| {
+            c == "nft -f -" && s.as_deref().unwrap_or("").contains("delete table inet encling_ks")
+        }));
         let _ = fs::remove_dir_all(&dir);
     }
 }

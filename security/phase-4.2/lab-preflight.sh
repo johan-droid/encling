@@ -18,7 +18,7 @@ echo "2. Checking missing-dependency handling (expect exit 2 + BLOCKED)..."
 EMPTY_BIN="${TMP_ROOT}/empty-bin"
 mkdir -p "$EMPTY_BIN"
 set +e
-OUT_MISSING="$(PATH="$EMPTY_BIN:/bin:/usr/bin" "$LAB_CTL" preflight 2>&1)"
+OUT_MISSING="$(PATH="$EMPTY_BIN" /bin/bash "$LAB_CTL" preflight 2>&1)"
 RC_MISSING=$?
 set -e
 if [[ "$RC_MISSING" -ne 2 ]] || ! echo "$OUT_MISSING" | grep -q "^BLOCKED:"; then

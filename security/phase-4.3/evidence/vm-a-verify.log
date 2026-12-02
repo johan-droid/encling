@@ -1,0 +1,93 @@
+Using validated external interface: ens3
+Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease
+Hit:2 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+wireguard is already the newest version (1.0.20210914-1ubuntu4).
+wireguard-tools is already the newest version (1.0.20210914-1ubuntu4).
+nftables is already the newest version (1.0.9-1ubuntu0.1).
+unbound is already the newest version (1.19.2-1ubuntu3.12).
+unattended-upgrades is already the newest version (2.9.1+nmu4ubuntu1).
+dnsutils is already the newest version (1:9.18.39-0ubuntu0.24.04.9).
+curl is already the newest version (8.5.0-2ubuntu10.16).
+ca-certificates is already the newest version (20261130ubuntu0.24.04.1).
+0 upgraded, 0 newly installed, 0 to remove and 92 not upgraded.
+unbound-checkconf: no errors in /etc/unbound/unbound.conf
+Synchronizing state of unbound.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install enable unbound
+=== Encling Node Health & Compliance Verification ===
+1. Checking IPv4 forwarding and IPv6 forwarding policy...
+2. Checking WireGuard interface wg0 & egress/bandwidth counters...
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+3. Checking nftables configuration & runtime table inet encling...
+4. Checking Unbound config and local DNS resolution (10.8.0.1)...
+unbound-checkconf: no errors in /etc/unbound/unbound.conf
+;; communications error to 10.8.0.1#53: timed out
+104.20.23.154
+172.66.147.243
+5. Checking restricted encling-agent.service...
+6. Checking key file permissions (must be 0600)...
+All node health checks passed.
+Provisioning complete. Enroll this node using infra/enroll-node.sh (never commit /etc/encling/agent.key or /etc/wireguard/server.key).
+=== VM A ss -ulnp ===
+UNCONN 0      0            10.8.0.1:53         0.0.0.0:*    users:(("unbound",pid=9543,fd=3))        
+UNCONN 0      0          127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=532,fd=16))
+UNCONN 0      0       127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=532,fd=14))
+UNCONN 0      0             0.0.0.0:51820      0.0.0.0:*                                             
+UNCONN 0      0                [::]:51820         [::]:*                                             
+=== VM A ip -br address ===
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:210/64 fe80::5054:ff:fe10:210/64 
+ens4             UP             10.99.0.10/24 fe80::5054:ff:fe10:9910/64 
+wg0              UNKNOWN        10.8.0.1/24 
+=== VM A wg show ===
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+=== VM A nft list ruleset ===
+table inet encling {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "wg0" udp dport 53 accept
+		iifname "wg0" tcp dport 53 accept
+		udp dport 53 drop
+		tcp dport 53 drop
+		iifname "ens3" udp dport 51820 accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		iifname "wg0" meta nfproto ipv6 drop
+		oifname "wg0" meta nfproto ipv6 drop
+		ct state established,related accept
+		iifname "wg0" oifname "wg0" drop
+		iifname "wg0" tcp dport 25 drop
+		iifname "wg0" oifname "ens3" accept
+	}
+
+	chain post {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "ens3" ip saddr 10.8.0.0/24 masquerade
+	}
+}
+=== VM A systemd services ===
+active
+active
+active
+active
+=== VM A file permissions ===
+600 /etc/wireguard/server.key
+644 /etc/wireguard/server.pub
+600 /etc/encling/agent.key
+644 /etc/encling/agent.pub
+600 /etc/encling/agent.env

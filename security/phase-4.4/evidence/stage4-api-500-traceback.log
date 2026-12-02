@@ -1,0 +1,15 @@
+Dec 02 18:49:56 encling-node-vm systemd[1]: Started encling-lab-api.service - Encling Lab Control-Plane API (Phase 4.4).
+Dec 02 18:49:56 encling-node-vm node[1382]: Encling API listening on http://10.99.0.10:8787
+Dec 02 18:52:44 encling-node-vm node[1382]: Error: FOREIGN KEY constraint failed
+Dec 02 18:52:44 encling-node-vm node[1382]:     at Object.first (file:///opt/encling-lab/api_server.mjs:56:28)
+Dec 02 18:52:44 encling-node-vm node[1382]:     at file:///opt/encling-lab/encling-api-bundle.mjs:3484:28
+Dec 02 18:52:44 encling-node-vm node[1382]:     at dispatch (file:///opt/encling-lab/encling-api-bundle.mjs:977:21)
+Dec 02 18:52:44 encling-node-vm node[1382]:     at file:///opt/encling-lab/encling-api-bundle.mjs:977:44
+Dec 02 18:52:44 encling-node-vm node[1382]:     at file:///opt/encling-lab/encling-api-bundle.mjs:3163:9
+Dec 02 18:52:44 encling-node-vm node[1382]:     at async dispatch (file:///opt/encling-lab/encling-api-bundle.mjs:977:15)
+Dec 02 18:52:44 encling-node-vm node[1382]:     at async file:///opt/encling-lab/encling-api-bundle.mjs:1343:25
+Dec 02 18:52:44 encling-node-vm node[1382]:     at async Server.<anonymous> (file:///opt/encling-lab/api_server.mjs:95:18) {
+Dec 02 18:52:44 encling-node-vm node[1382]:   code: 'ERR_SQLITE_ERROR',
+Dec 02 18:52:44 encling-node-vm node[1382]:   errcode: 787,
+Dec 02 18:52:44 encling-node-vm node[1382]:   errstr: 'constraint failed'
+Dec 02 18:52:44 encling-node-vm node[1382]: }

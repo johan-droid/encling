@@ -1,0 +1,99 @@
+=== 1. nft list ruleset (VM B before ks) ===
+=== 2. resolvectl status ===
+Global
+         Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+
+Link 2 (ens3)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 10.0.2.3
+       DNS Servers: 10.0.2.3
+
+Link 3 (ens4)
+    Current Scopes: none
+         Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+
+Link 4 (encling0)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 10.8.0.1
+       DNS Servers: 10.8.0.1
+        DNS Domain: ~.
+=== 3. Start tcpdump on ens3 (port 53), ens4 (udp 51820 or port 53), encling0 ===
+=== 4. System DNS lookup via resolvectl & stub resolver (127.0.0.53) ===
+example.com: 2606:4700:9ad5:72db:f20c:0:ef6b:ff98           -- link: encling0
+             104.20.23.154                                  -- link: encling0
+             172.66.147.243                                 -- link: encling0
+
+-- Information acquired via protocol DNS in 49.7ms.
+-- Data is authenticated: no; Data was acquired via local or encrypted transport: no
+-- Data from: network
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=5 +tries=2 example.com
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 52050
+;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		36	IN	A	172.66.147.243
+example.com.		36	IN	A	104.20.23.154
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Wed Dec 02 17:55:46 UTC 2026
+;; MSG SIZE  rcvd: 72
+
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=5 +tries=2 @10.8.0.1 ifconfig.co
+; (1 server found)
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 6139
+;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;ifconfig.co.			IN	A
+
+;; ANSWER SECTION:
+ifconfig.co.		300	IN	A	104.21.54.91
+ifconfig.co.		300	IN	A	172.67.168.106
+
+;; Query time: 501 msec
+;; SERVER: 10.8.0.1#53(10.8.0.1) (UDP)
+;; WHEN: Wed Dec 02 17:55:47 UTC 2026
+;; MSG SIZE  rcvd: 72
+
+=== 5. IPv6 leak test ===
+RTNETLINK answers: Invalid argument
+ping: connect: Invalid argument
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+curl: (7) Failed to connect to example.com port 443 after 0 ms: Couldn't connect to server
+=== 6. Packet capture on ens3 (any DNS/IPv6 leak?) ===
+reading from file /tmp/ens3-dns.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+=== 7. Packet capture on ens4 (encrypted WG UDP 51820 only?) ===
+reading from file /tmp/ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+17:55:46.692449 IP 10.99.0.20.42144 > 10.99.0.10.51820: UDP, length 112
+17:55:46.692500 IP 10.99.0.20.42144 > 10.99.0.10.51820: UDP, length 112
+17:55:46.693369 IP 10.99.0.10.51820 > 10.99.0.20.42144: UDP, length 144
+17:55:46.737706 IP 10.99.0.10.51820 > 10.99.0.20.42144: UDP, length 128
+17:55:46.800985 IP 10.99.0.20.42144 > 10.99.0.10.51820: UDP, length 112
+17:55:47.302376 IP 10.99.0.10.51820 > 10.99.0.20.42144: UDP, length 144
+=== 8. Packet capture on encling0 (inner tunnel traffic) ===
+reading from file /tmp/encling0.pcap, link-type RAW (Raw IP), snapshot length 262144
+17:55:46.692377 IP 10.8.0.2.34161 > 10.8.0.1.53: 28243+ [1au] AAAA? example.com. (40)
+17:55:46.692412 IP 10.8.0.2.43779 > 10.8.0.1.53: 9369+ [1au] A? example.com. (40)
+17:55:46.693449 IP 10.8.0.1.53 > 10.8.0.2.43779: 9369 2/0/1 A 104.20.23.154, A 172.66.147.243 (72)
+17:55:46.737762 IP 10.8.0.1.53 > 10.8.0.2.34161: 28243 1/0/1 AAAA 2606:4700:9ad5:72db:f20c:0:ef6b:ff98 (68)
+17:55:46.800923 IP 10.8.0.2.59835 > 10.8.0.1.53: 6139+ [1au] A? ifconfig.co. (52)
+17:55:47.302545 IP 10.8.0.1.53 > 10.8.0.2.59835: 6139 2/0/1 A 104.21.54.91, A 172.67.168.106 (72)

@@ -1,0 +1,12 @@
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+wlo1             UP             50:5a:65:9e:20:a9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+docker0          DOWN           12:ee:fa:39:fc:ae <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+br-7ffdf53b10bc  UP             16:34:9a:39:5d:a8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br-9831e9a1c835  UP             46:31:64:d7:61:3a <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth72b7d7e@if2  UP             b2:1e:1d:78:52:5c <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth063e4de@if2  UP             e2:3c:2b:45:a3:76 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+default via 192.168.29.1 dev wlo1 proto dhcp src 192.168.29.96 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-9831e9a1c835 proto kernel scope link src 172.18.0.1 
+172.19.0.0/16 dev br-7ffdf53b10bc proto kernel scope link src 172.19.0.1 
+192.168.29.0/24 dev wlo1 proto kernel scope link src 192.168.29.96 metric 600 

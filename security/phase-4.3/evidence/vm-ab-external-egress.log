@@ -1,0 +1,76 @@
+=== EXTERNAL EGRESS TEST FROM VM B (THROUGH TUNNEL) ===
+--- curl -4 -sS -o /dev/null -w stats https://example.com ---
+http_code=200 remote_ip=104.20.23.154 size=577
+--- curl -4 -sS https://api.ipify.org ---
+VM_B_VIA_VPN_PUBLIC_IP=49.37.114.56
+=== VM A wg0 pcap ===
+reading from file /tmp/vma-wg0.pcap, link-type RAW (Raw IP), snapshot length 262144
+17:56:30.575451 IP 10.8.0.2.37992 > 10.8.0.1.53: 24469+ [1au] A? example.com. (40)
+17:56:30.627914 IP 10.8.0.1.53 > 10.8.0.2.37992: 24469 2/0/1 A 104.20.23.154, A 172.66.147.243 (72)
+17:56:30.629772 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [S], seq 4187385344, win 64860, options [mss 1380,sackOK,TS val 476346729 ecr 0,nop,wscale 7], length 0
+17:56:30.786557 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [S.], seq 84608001, ack 4187385345, win 65535, options [mss 1460], length 0
+17:56:30.787505 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [.], ack 1, win 64860, length 0
+17:56:30.790436 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [P.], seq 1:518, ack 1, win 64860, length 517
+17:56:30.790741 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [.], ack 518, win 65535, length 0
+17:56:30.954825 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [.], seq 1:1381, ack 518, win 65535, length 1380
+17:56:30.954847 IP 104.20.23.154 > 10.8.0.2: ip-proto-6
+17:56:30.954869 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [.], seq 1441:2821, ack 518, win 65535, length 1380
+17:56:30.954871 IP 104.20.23.154 > 10.8.0.2: ip-proto-6
+17:56:30.956508 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [.], ack 1441, win 63420, length 0
+17:56:30.956538 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [.], ack 2881, win 61980, length 0
+17:56:30.956629 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [P.], seq 2881:3995, ack 518, win 65535, length 1114
+17:56:30.957156 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [.], ack 3995, win 60866, length 0
+17:56:30.962851 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [P.], seq 518:598, ack 3995, win 60866, length 80
+17:56:30.963116 IP 104.20.23.154.443 > 10.8.0.2.36328: Flags [.], ack 598, win 65535, length 0
+17:56:30.963428 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [P.], seq 598:684, ack 3995, win 60866, length 86
+17:56:30.963522 IP 10.8.0.2.36328 > 104.20.23.154.443: Flags [P.], seq 684:743, ack 3995, win 60866, length 59
+=== VM A ens3 non-SSH pcap (NAT masquerade proof) ===
+reading from file /tmp/vma-ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+17:56:30.575741 IP 10.0.2.15.30642 > 172.64.32.162.53: 30026% [1au] A? example.com. (40)
+17:56:30.627154 IP 172.64.32.162.53 > 10.0.2.15.30642: 30026*- 3/0/1 A 172.66.147.243, A 104.20.23.154, RRSIG (179)
+17:56:30.629814 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [S], seq 4187385344, win 64860, options [mss 1380,sackOK,TS val 476346729 ecr 0,nop,wscale 7], length 0
+17:56:30.786516 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [S.], seq 84608001, ack 4187385345, win 65535, options [mss 1460], length 0
+17:56:30.787514 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [.], ack 1, win 64860, length 0
+17:56:30.790452 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [P.], seq 1:518, ack 1, win 64860, length 517
+17:56:30.790721 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [.], ack 518, win 65535, length 0
+17:56:30.954761 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [.], seq 1:2881, ack 518, win 65535, length 2880
+17:56:30.956520 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [.], ack 1441, win 63420, length 0
+17:56:30.956542 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [.], ack 2881, win 61980, length 0
+17:56:30.956618 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [P.], seq 2881:3995, ack 518, win 65535, length 1114
+17:56:30.957169 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [.], ack 3995, win 60866, length 0
+17:56:30.962878 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [P.], seq 518:598, ack 3995, win 60866, length 80
+17:56:30.963093 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [.], ack 598, win 65535, length 0
+17:56:30.963435 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [P.], seq 598:684, ack 3995, win 60866, length 86
+17:56:30.963549 IP 10.0.2.15.36328 > 104.20.23.154.443: Flags [P.], seq 684:743, ack 3995, win 60866, length 59
+17:56:30.963573 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [.], ack 684, win 65535, length 0
+17:56:30.963618 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [.], ack 743, win 65535, length 0
+17:56:31.117903 IP 104.20.23.154.443 > 10.0.2.15.36328: Flags [P.], seq 3995:4548, ack 743, win 65535, length 553
+=== VM B ens3 non-SSH pcap (must be 0 packets = zero leak!) ===
+tcpdump: truncated dump file; tried to read 4 file header bytes, only got 0
+=== HELPER STATUS BEFORE DISCONNECT ===
+{"ok": true, "state": "connected", "lastHandshake": 1796234130, "rx": 294256, "tx": 21068}
+=== DISCONNECT VIA HELPER IPC ===
+{"ok": true, "state": "disconnected"}
+{"ok": true, "state": "disconnected"}
+=== POST-DISCONNECT STATE ON VM B ===
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:220/64 fe80::5054:ff:fe10:220/64 
+ens4             UP             10.99.0.20/24 fe80::5054:ff:fe10:9920/64 
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32766:	from all lookup main
+Global
+         Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+
+Link 2 (ens3)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 10.0.2.3
+       DNS Servers: 10.0.2.3
+
+Link 3 (ens4)
+    Current Scopes: none
+         Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported

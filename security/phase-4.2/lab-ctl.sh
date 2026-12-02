@@ -15,11 +15,13 @@ LAB_NET_PORT="${ENCLING_LAB_NET_PORT:-12340}"
 VM_A_NAME="encling-node-vm"
 VM_A_IP="10.99.0.10"
 VM_A_SSH_PORT="2221"
+VM_A_WAN_MAC="52:54:00:10:02:10"
 VM_A_MAC="52:54:00:10:99:10"
 
 VM_B_NAME="encling-client-vm"
 VM_B_IP="10.99.0.20"
 VM_B_SSH_PORT="2222"
+VM_B_WAN_MAC="52:54:00:10:02:20"
 VM_B_MAC="52:54:00:10:99:20"
 
 UBUNTU_BASE_URL="https://cloud-images.ubuntu.com/noble/current"
@@ -114,7 +116,7 @@ prepare_base_image() {
 }
 
 create_vm_artifacts() {
-  local name="$1" ip="$2" mac_lab="$3" ssh_pub="$4"
+  local name="$1" ip="$2" mac_wan="$3" mac_lab="$4" ssh_pub="$5"
   local img_base="${LAB_DIR}/${UBUNTU_IMG_NAME}"
   local disk="${LAB_DIR}/${name}.qcow2"
   local seed="${LAB_DIR}/${name}-seed.iso"
@@ -151,6 +153,10 @@ EOF
   cat >"${net_cfg}" <<EOF
 version: 2
 ethernets:
+  wan0:
+    match:
+      macaddress: "${mac_wan}"
+    dhcp4: true
   lab0:
     match:
       macaddress: "${mac_lab}"
@@ -213,8 +219,8 @@ cmd_init() {
   local ssh_pub
   ssh_pub="$(ensure_ssh_key)"
   prepare_base_image
-  create_vm_artifacts "$VM_A_NAME" "$VM_A_IP" "$VM_A_MAC" "$ssh_pub"
-  create_vm_artifacts "$VM_B_NAME" "$VM_B_IP" "$VM_B_MAC" "$ssh_pub"
+  create_vm_artifacts "$VM_A_NAME" "$VM_A_IP" "$VM_A_WAN_MAC" "$VM_A_MAC" "$ssh_pub"
+  create_vm_artifacts "$VM_B_NAME" "$VM_B_IP" "$VM_B_WAN_MAC" "$VM_B_MAC" "$ssh_pub"
   write_inventory
   echo "Initialized lab artifacts in ${LAB_DIR}."
 }
@@ -237,24 +243,30 @@ cmd_up() {
   fi
 
   local vm_a_cmd=(
-    qemu-system-x86_64 "${accel_args[@]}" -m "${VM_RAM_MB}" -smp "${VM_CPUS}" -nographic
+    qemu-system-x86_64 "${accel_args[@]}" -m "${VM_RAM_MB}" -smp "${VM_CPUS}" -display none
     -drive "file=${LAB_DIR}/${VM_A_NAME}.qcow2,if=virtio"
     -drive "file=${LAB_DIR}/${VM_A_NAME}-seed.iso,format=raw,if=virtio"
     -netdev "user,id=wan,hostfwd=tcp:127.0.0.1:${VM_A_SSH_PORT}-:22"
-    -device "virtio-net-pci,netdev=wan"
+    -device "virtio-net-pci,netdev=wan,mac=${VM_A_WAN_MAC}"
     -netdev "socket,id=lab,listen=127.0.0.1:${LAB_NET_PORT}"
     -device "virtio-net-pci,netdev=lab,mac=${VM_A_MAC}"
+    -chardev "socket,id=qga0,path=${LAB_DIR}/${VM_A_NAME}-qga.sock,server=on,wait=off"
+    -device virtio-serial-pci
+    -device "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"
     -serial "file:${LAB_DIR}/${VM_A_NAME}-console.log"
     -daemonize -pidfile "${LAB_DIR}/${VM_A_NAME}.pid"
   )
   local vm_b_cmd=(
-    qemu-system-x86_64 "${accel_args[@]}" -m "${VM_RAM_MB}" -smp "${VM_CPUS}" -nographic
+    qemu-system-x86_64 "${accel_args[@]}" -m "${VM_RAM_MB}" -smp "${VM_CPUS}" -display none
     -drive "file=${LAB_DIR}/${VM_B_NAME}.qcow2,if=virtio"
     -drive "file=${LAB_DIR}/${VM_B_NAME}-seed.iso,format=raw,if=virtio"
     -netdev "user,id=wan,hostfwd=tcp:127.0.0.1:${VM_B_SSH_PORT}-:22"
-    -device "virtio-net-pci,netdev=wan"
+    -device "virtio-net-pci,netdev=wan,mac=${VM_B_WAN_MAC}"
     -netdev "socket,id=lab,connect=127.0.0.1:${LAB_NET_PORT}"
     -device "virtio-net-pci,netdev=lab,mac=${VM_B_MAC}"
+    -chardev "socket,id=qga0,path=${LAB_DIR}/${VM_B_NAME}-qga.sock,server=on,wait=off"
+    -device virtio-serial-pci
+    -device "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"
     -serial "file:${LAB_DIR}/${VM_B_NAME}-console.log"
     -daemonize -pidfile "${LAB_DIR}/${VM_B_NAME}.pid"
   )

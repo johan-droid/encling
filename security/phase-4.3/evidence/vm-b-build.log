@@ -1,0 +1,29 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded itoa v1.0.19
+  Downloaded quote v1.0.47
+  Downloaded zmij v1.0.23
+  Downloaded serde_derive v1.0.229
+  Downloaded unicode-ident v1.0.27
+  Downloaded serde_core v1.0.229
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_json v1.0.154
+  Downloaded serde v1.0.229
+  Downloaded memchr v2.8.3
+  Downloaded syn v3.0.10
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling syn v3.0.10
+   Compiling serde v1.0.229
+   Compiling libc v0.2.191
+   Compiling serde_json v1.0.154
+   Compiling serde_derive v1.0.229
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling encling-helper v0.1.0 (/home/encling/helper)
+    Finished release [optimized] target(s) in 20.01s
+-rwxr-xr-x 1 root root 13643992 Dec  2 17:53 /usr/local/bin/encling-helper

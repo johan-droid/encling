@@ -13,13 +13,17 @@ wg show wg0 transfer || true
 
 echo "3. Checking nftables configuration & runtime table inet encling..."
 nft -c -f /etc/nftables.conf
-nft list table inet encling | grep -q "tcp dport 25 drop"
-nft list table inet encling | grep -q "masquerade"
+NFT_OUT="$(nft list table inet encling)"
+grep -q "tcp dport 25 drop" <<<"${NFT_OUT}"
+grep -q "masquerade" <<<"${NFT_OUT}"
 
 echo "4. Checking Unbound config and local DNS resolution (10.8.0.1)..."
 unbound-checkconf
 systemctl is-active --quiet unbound
-dig @10.8.0.1 example.com +short | head -n 3
+SS_OUT="$(ss -ulnp)"
+grep -q "10.8.0.1:53" <<<"${SS_OUT}"
+DIG_OUT="$(dig +time=5 +tries=2 @10.8.0.1 example.com +short)"
+printf '%s\n' "${DIG_OUT}" | head -n 3
 
 echo "5. Checking restricted encling-agent.service..."
 systemctl is-active --quiet encling-agent.service

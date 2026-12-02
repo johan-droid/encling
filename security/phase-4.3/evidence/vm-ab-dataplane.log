@@ -1,0 +1,67 @@
+SERVER_PAYLOAD_SHA256=054e4a2a41ae5dc52400b1188307b717f5297f09ae5c77a57692b0fc5c42b594
+=== BEFORE TRANSFER wg show (VM A) ===
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  endpoint: 10.99.0.20:42144
+  allowed ips: 10.8.0.2/32
+  latest handshake: 42 seconds ago
+  transfer: 964 B received, 892 B sent
+=== BEFORE TRANSFER wg show (VM B) ===
+interface: encling0
+  public key: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  private key: (hidden)
+  listening port: 42144
+  fwmark: 0xca6c
+
+peer: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  endpoint: 10.99.0.10:51820
+  allowed ips: 0.0.0.0/0, ::/0
+  latest handshake: 42 seconds ago
+  transfer: 892 B received, 964 B sent
+  persistent keepalive: every 25 seconds
+=== RUN 256KB TRANSFER & MTU PROBE (VM B -> 10.8.0.1:18080) ===
+CLIENT_BYTES=262144
+CLIENT_SHA256=054e4a2a41ae5dc52400b1188307b717f5297f09ae5c77a57692b0fc5c42b594
+--- MTU 1420 check (1392 payload + 28 ICMP/IP = 1420) ---
+PING 10.8.0.1 (10.8.0.1) 1392(1420) bytes of data.
+1400 bytes from 10.8.0.1: icmp_seq=1 ttl=64 time=0.472 ms
+1400 bytes from 10.8.0.1: icmp_seq=2 ttl=64 time=1.39 ms
+
+--- 10.8.0.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1006ms
+rtt min/avg/max/mdev = 0.472/0.929/1.386/0.457 ms
+--- MTU 1500 overshoot check (1472 payload + 28 = 1500 > 1420) ---
+PING 10.8.0.1 (10.8.0.1) 1472(1500) bytes of data.
+ping: local error: message too long, mtu=1420
+
+--- 10.8.0.1 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms
+
+=== AFTER TRANSFER wg show (VM A) ===
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+
+peer: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  endpoint: 10.99.0.20:42144
+  allowed ips: 10.8.0.2/32
+  latest handshake: 45 seconds ago
+  transfer: 16.70 KiB received, 276.04 KiB sent
+=== AFTER TRANSFER wg show (VM B) ===
+interface: encling0
+  public key: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  private key: (hidden)
+  listening port: 42144
+  fwmark: 0xca6c
+
+peer: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  endpoint: 10.99.0.10:51820
+  allowed ips: 0.0.0.0/0, ::/0
+  latest handshake: 45 seconds ago
+  transfer: 276.04 KiB received, 16.70 KiB sent
+  persistent keepalive: every 25 seconds

@@ -1,0 +1,280 @@
+================ STATE 1: DISCONNECTED + STRICT KILL SWITCH ================
+--- before state 1 ---
+{"ok": true, "state": "disconnected"}
+--- enable killswitch while disconnected ---
+{"ok": true, "state": "disconnected"}
+--- after state 1 firewall/routes/state ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+	}
+}
+0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32766:	from all lookup main
+{"killswitch":true,"active_endpoint":null,"active_tunnel_ip":null,"prior_win_policies":null}
+--- Verify SSH over ens3 (127.0.0.1:2222) is BLOCKED by strict kill switch ---
+Connection timed out during banner exchange
+SSH_CTRL_PATH_RESULT=BLOCKED_AS_DESIGNED
+--- blocked traffic attempts ---
+curl: (28) Connection timed out after 3002 milliseconds
+curl: (28) Connection timed out after 3002 milliseconds
+curl: (28) Resolving timed out after 3001 milliseconds
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 example.com
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 55327
+;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		57	IN	A	172.66.147.243
+example.com.		57	IN	A	104.20.23.154
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Wed Dec 02 18:44:29 UTC 2026
+;; MSG SIZE  rcvd: 72
+
+;; Connection to 10.0.2.3#53(10.0.2.3) for example.com failed: timed out.
+;; no servers could be reached
+;; communications error to 1.1.1.1#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @1.1.1.1 example.com
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached
+PING 10.99.0.10 (10.99.0.10) 56(84) bytes of data.
+
+--- 10.99.0.10 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+--- State 1 tcpdump ens3 ---
+reading from file /tmp/s2_1_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:44:34.388151 IP 10.8.0.1.53 > 10.0.2.15.46843: Flags [R.], seq 0, ack 3460038127, win 65535, length 0
+--- State 1 tcpdump ens4 ---
+reading from file /tmp/s2_1_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:44:30.329703 IP6 fe80::5054:ff:fe10:9910 > ff02::2: ICMP6, router solicitation, length 16
+================ STATE 2: CONNECTED + STRICT KILL SWITCH ================
+--- connect with ks already armed ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237077, "rx": 92, "tx": 180}
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+64 bytes from 10.8.0.1: icmp_seq=1 ttl=64 time=0.661 ms
+64 bytes from 10.8.0.1: icmp_seq=2 ttl=64 time=1.28 ms
+
+--- 10.8.0.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1052ms
+rtt min/avg/max/mdev = 0.661/0.969/1.278/0.308 ms
+{"ok": true, "state": "connected", "lastHandshake": 1796237077, "rx": 348, "tx": 436}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+0:	from all lookup local
+32764:	from all lookup main suppress_prefixlength 0
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+default dev encling0 scope link 
+blackhole default dev lo metric 1024 pref medium
+Global
+         Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+
+Link 2 (ens3)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+Current DNS Server: 10.0.2.3
+       DNS Servers: 10.0.2.3
+
+Link 3 (ens4)
+    Current Scopes: none
+         Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+
+Link 4 (encling0)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+       DNS Servers: 10.8.0.1
+        DNS Domain: ~.
+interface: encling0
+  public key: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  private key: (hidden)
+  listening port: 51768
+  fwmark: 0xca6c
+
+peer: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  endpoint: 10.99.0.10:51820
+  allowed ips: 0.0.0.0/0, ::/0
+  latest handshake: 1 second ago
+  transfer: 348 B received, 436 B sent
+  persistent keepalive: every 25 seconds
+--- allowed tunnel traffic (UDP DNS, TCP DNS, HTTPS IPv4) ---
+104.20.23.154
+172.66.147.243
+172.66.147.243
+104.20.23.154
+https_code=200 remote=104.20.23.154
+--- blocked IPv6 ---
+curl: (7) Failed to connect to example.com port 443 after 48 ms: Couldn't connect to server
+ping: connect: Invalid argument
+--- State 2 tcpdump ens3 (expect 0 packets!) ---
+reading from file /tmp/s2_2_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:44:39.410403 IP 10.8.0.1.53 > 10.0.2.15.41865: Flags [R.], seq 0, ack 3764126564, win 65535, length 0
+--- State 2 tcpdump ens4 (expect UDP 51820 only) ---
+reading from file /tmp/s2_2_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:44:39.682852 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 112
+18:44:40.878289 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 144
+18:44:40.896956 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:40.897757 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 96
+18:44:40.897910 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:40.898025 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 144
+18:44:40.898641 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 96
+18:44:40.939051 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 160
+18:44:40.939218 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:40.939451 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:40.939944 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 96
+18:44:40.940026 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:40.956652 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:41.110562 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 80
+18:44:41.110782 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 80
+18:44:41.114429 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 592
+18:44:41.115574 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 80
+18:44:41.273459 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 1452
+18:44:41.273459 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 112
+18:44:41.273459 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 1452
+18:44:41.273459 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 112
+18:44:41.274129 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 80
+18:44:41.274177 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 80
+18:44:41.274818 IP 10.99.0.10.51820 > 10.99.0.20.51768: UDP, length 1184
+================ STATE 3: REMOVE WG PEER ON VM A WHILE KS ARMED ================
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+--- traffic attempts with peer removed on server ---
+curl: (28) Connection timed out after 4002 milliseconds
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 example.com
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4724
+;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		292	IN	A	104.20.23.154
+example.com.		292	IN	A	172.66.147.243
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Wed Dec 02 18:44:48 UTC 2026
+;; MSG SIZE  rcvd: 72
+
+;; Connection to 10.8.0.1#53(10.8.0.1) for example.com failed: timed out.
+;; no servers could be reached
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+
+--- 10.8.0.1 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+--- helper status while peer removed! ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237077, "rx": 7572, "tx": 3828}
+interface: encling0
+  public key: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  private key: (hidden)
+  listening port: 51768
+  fwmark: 0xca6c
+
+peer: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  endpoint: 10.99.0.10:51820
+  allowed ips: 0.0.0.0/0, ::/0
+  latest handshake: 15 seconds ago
+  transfer: 7.39 KiB received, 3.74 KiB sent
+  persistent keepalive: every 25 seconds
+--- State 3 tcpdump ens3 (expect 0 packets) ---
+reading from file /tmp/s2_3_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- State 3 tcpdump ens4 (expect only WG handshake attempts to 51820, 0 cleartext) ---
+reading from file /tmp/s2_3_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:44:44.244259 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:45.283487 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:46.246978 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:47.267506 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:48.274050 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:49.315507 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 96
+18:44:50.299462 IP 10.99.0.20.51768 > 10.99.0.10.51820: UDP, length 128
+================ STATE 4: DELETE encling0 INTERFACE WHILE KS ARMED ================
+--- helper status after encling0 deleted ---
+{"ok": true, "state": "disconnected"}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+0:	from all lookup local
+32764:	from all lookup main suppress_prefixlength 0
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+32767:	from all lookup default
+--- blocked traffic attempts without encling0 ---
+curl: (28) Connection timed out after 3002 milliseconds
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 example.com
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 10858
+;; flags: qr rd ra; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 65494
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		29	IN	A	172.66.147.243
+example.com.		29	IN	A	104.20.23.154
+
+;; Query time: 0 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; WHEN: Wed Dec 02 18:44:58 UTC 2026
+;; MSG SIZE  rcvd: 72
+
+;; Connection to 1.1.1.1#53(1.1.1.1) for example.com failed: timed out.
+;; no servers could be reached
+--- State 4 tcpdump ens3 ---
+reading from file /tmp/s2_4_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- State 4 tcpdump ens4 ---
+reading from file /tmp/s2_4_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- Reconnect after encling0 deletion ---
+{"ok": true, "state": "connected", "lastHandshake": 1796237101, "rx": 92, "tx": 180}
+reconnected_https=200
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}

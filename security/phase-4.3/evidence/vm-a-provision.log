@@ -1,0 +1,70 @@
+Using validated external interface: ens3
+Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease
+Hit:2 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+wireguard-tools is already the newest version (1.0.20210914-1ubuntu4).
+nftables is already the newest version (1.0.9-1ubuntu0.1).
+unbound is already the newest version (1.19.2-1ubuntu3.12).
+unattended-upgrades is already the newest version (2.9.1+nmu4ubuntu1).
+unattended-upgrades set to manually installed.
+dnsutils is already the newest version (1:9.18.39-0ubuntu0.24.04.9).
+curl is already the newest version (8.5.0-2ubuntu10.16).
+The following NEW packages will be installed:
+  wireguard
+The following packages will be upgraded:
+  ca-certificates
+1 upgraded, 1 newly installed, 0 to remove and 92 not upgraded.
+Need to get 135 kB of archives.
+After this operation, 4096 B disk space will be freed.
+Get:1 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 ca-certificates all 20261130ubuntu0.24.04.1 [131 kB]
+Get:2 http://archive.ubuntu.com/ubuntu noble/universe amd64 wireguard all 1.0.20210914-1ubuntu4 [3086 B]
+Preconfiguring packages ...
+Fetched 135 kB in 3s (42.9 kB/s)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 75217 files and directories currently installed.)
+Preparing to unpack .../ca-certificates_20261130ubuntu0.24.04.1_all.deb ...
+Unpacking ca-certificates (20261130ubuntu0.24.04.1) over (20260601~24.04.1) ...
+Selecting previously unselected package wireguard.
+Preparing to unpack .../wireguard_1.0.20210914-1ubuntu4_all.deb ...
+Unpacking wireguard (1.0.20210914-1ubuntu4) ...
+Setting up ca-certificates (20261130ubuntu0.24.04.1) ...
+Updating certificates in /etc/ssl/certs...
+rehash: warning: skipping ca-certificates.crt,it does not contain exactly one certificate or CRL
+4 added, 13 removed; done.
+Running hooks in /etc/ca-certificates/update.d...
+done.
+Setting up wireguard (1.0.20210914-1ubuntu4) ...
+Processing triggers for man-db (2.12.0-4build2) ...
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+unbound-checkconf: no errors in /etc/unbound/unbound.conf
+Created symlink /etc/systemd/system/sysinit.target.wants/nftables.service → /usr/lib/systemd/system/nftables.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/wg-quick@wg0.service → /usr/lib/systemd/system/wg-quick@.service.
+Synchronizing state of unbound.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install enable unbound
+Created symlink /etc/systemd/system/multi-user.target.wants/encling-agent.service → /etc/systemd/system/encling-agent.service.
+=== Encling Node Health & Compliance Verification ===
+1. Checking IPv4 forwarding and IPv6 forwarding policy...
+2. Checking WireGuard interface wg0 & egress/bandwidth counters...
+interface: wg0
+  public key: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  private key: (hidden)
+  listening port: 51820
+3. Checking nftables configuration & runtime table inet encling...
+4. Checking Unbound config and local DNS resolution (10.8.0.1)...
+unbound-checkconf: no errors in /etc/unbound/unbound.conf
+;; communications error to 10.8.0.1#53: connection refused
+;; communications error to 10.8.0.1#53: connection refused
+;; communications error to 10.8.0.1#53: connection refused

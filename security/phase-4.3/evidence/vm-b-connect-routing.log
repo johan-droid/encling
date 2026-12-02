@@ -1,0 +1,77 @@
+=== 1. Bad token auth check ===
+{"ok": false, "state": "unauthorized", "error": "unauthorized helper request"}
+=== 2. Initial status ===
+{"ok": true, "state": "disconnected"}
+=== 3. Connect via encling-helper ===
+{"ok": true, "state": "connected", "lastHandshake": 1796234130, "rx": 92, "tx": 180}
+=== 4. Trigger handshake with ping 10.8.0.1 ===
+PING 10.8.0.1 (10.8.0.1) 56(84) bytes of data.
+64 bytes from 10.8.0.1: icmp_seq=1 ttl=64 time=0.493 ms
+64 bytes from 10.8.0.1: icmp_seq=2 ttl=64 time=1.57 ms
+64 bytes from 10.8.0.1: icmp_seq=3 ttl=64 time=1.44 ms
+
+--- 10.8.0.1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2045ms
+rtt min/avg/max/mdev = 0.493/1.167/1.567/0.479 ms
+=== 5. Helper status after handshake ===
+{"ok": true, "state": "connected", "lastHandshake": 1796234130, "rx": 476, "tx": 564}
+=== 6. wg show (VM B) ===
+interface: encling0
+  public key: HIicyczMjvvo5GZxNGN+TmoCF2Lj7HTEKYze25JJ2Ho=
+  private key: (hidden)
+  listening port: 42144
+  fwmark: 0xca6c
+
+peer: 8dqxeEITO8d6StQRuiBgatYuQmdQ/W3uAkGOTazPQD4=
+  endpoint: 10.99.0.10:51820
+  allowed ips: 0.0.0.0/0, ::/0
+  latest handshake: 2 seconds ago
+  transfer: 476 B received, 564 B sent
+  persistent keepalive: every 25 seconds
+=== 7. ip address ===
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:220/64 fe80::5054:ff:fe10:220/64 
+ens4             UP             10.99.0.20/24 fe80::5054:ff:fe10:9920/64 
+encling0         UNKNOWN        10.8.0.2/32 
+4: encling0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/none 
+    inet 10.8.0.2/32 scope global encling0
+       valid_lft forever preferred_lft forever
+=== 8. ip rule & ip -6 rule ===
+0:	from all lookup local
+32764:	from all lookup main suppress_prefixlength 0
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+32767:	from all lookup default
+0:	from all lookup local
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+=== 9. ip route (main & table 51820) & ip -6 route ===
+default via 10.0.2.2 dev ens3 proto dhcp src 10.0.2.15 metric 100 
+10.0.2.0/24 dev ens3 proto kernel scope link src 10.0.2.15 metric 100 
+10.0.2.2 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.0.2.3 dev ens3 proto dhcp scope link src 10.0.2.15 metric 100 
+10.99.0.0/24 dev ens4 proto kernel scope link src 10.99.0.20 
+--- table 51820 ---
+default dev encling0 scope link 
+--- ip -6 route table all ---
+blackhole default dev lo table 51820 metric 1024 pref medium
+fe80::/64 dev ens3 proto kernel metric 256 pref medium
+fe80::/64 dev ens4 proto kernel metric 256 pref medium
+fec0::/64 dev ens3 proto ra metric 100 expires 86157sec hoplimit 64 pref medium
+default via fe80::2 dev ens3 proto ra metric 100 expires 1557sec hoplimit 64 pref medium
+local ::1 dev lo table local proto kernel metric 0 pref medium
+local fe80::5054:ff:fe10:220 dev ens3 table local proto kernel metric 0 pref medium
+local fe80::5054:ff:fe10:9920 dev ens4 table local proto kernel metric 0 pref medium
+local fec0::5054:ff:fe10:220 dev ens3 table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev ens3 table local proto kernel metric 256 pref medium
+multicast ff00::/8 dev ens4 table local proto kernel metric 256 pref medium
+multicast ff00::/8 dev encling0 table local proto kernel metric 256 pref medium
+--- ip route get probes ---
+10.8.0.1 dev encling0 table 51820 src 10.8.0.2 uid 1000 
+    cache 
+1.1.1.1 dev encling0 table 51820 src 10.8.0.2 uid 1000 
+    cache 
+10.99.0.10 dev ens4 src 10.99.0.20 uid 1000 
+    cache 
+RTNETLINK answers: Invalid argument

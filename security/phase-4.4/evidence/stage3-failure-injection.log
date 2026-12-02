@@ -1,0 +1,139 @@
+================ F1: HELPER SIGKILL (kill -9) & SYSTEMD RESTART ================
+PID_BEFORE=461
+--- immediately after kill -9: nft + curl check ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+		ip daddr 10.99.0.10 udp dport 51820 accept
+	}
+}
+during_restart_https=200
+PID_AFTER=952
+active
+{"ok": true, "state": "connected", "lastHandshake": 1796237195, "rx": 25208, "tx": 8052}
+================ F2: VPN ENDPOINT UNREACHABLE (DROP UDP 51820 ON VM A) ================
+table inet encling {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "wg0" udp dport 53 accept
+		iifname "wg0" tcp dport 53 accept
+		udp dport 53 drop
+		tcp dport 53 drop
+		iifname "ens3" udp dport 51820 accept
+		iifname "ens4" udp dport 51820 drop
+	}
+}
+<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content="width=device-width,initial-scale=1"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.</p><script src=/s.js></script></body></html>
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @10.8.0.1 cloudflare.com
+; (1 server found)
+;; global options: +cmd
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 50684
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;cloudflare.com.			IN	A
+
+;; ANSWER SECTION:
+cloudflare.com.		300	IN	A	104.16.132.229
+cloudflare.com.		300	IN	A	104.16.133.229
+
+;; Query time: 155 msec
+;; SERVER: 10.8.0.1#53(10.8.0.1) (UDP)
+;; WHEN: Wed Dec 02 18:47:12 UTC 2026
+;; MSG SIZE  rcvd: 75
+
+{"ok": true, "state": "connected", "lastHandshake": 1796237195, "rx": 31872, "tx": 10020}
+--- F2 tcpdump ens3 ---
+reading from file /tmp/s3_f2_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- Remove temporary UDP 51820 drop on VM A and check automatic recovery ---
+f2_auto_recovered_https=200
+{"ok": true, "state": "connected", "lastHandshake": 1796237195, "rx": 38536, "tx": 12036}
+================ F3: UNEXPECTED INTERFACE DOWN/UP (ens4 DOWN -> UP) ================
+Command "dev" is unknown, try "ip address help".
+curl: (28) Connection timed out after 4002 milliseconds
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+ens3             UP             10.0.2.15/24 metric 100 fe80::5054:ff:fe10:220/64 
+ens4             DOWN           
+encling0         UNKNOWN        10.8.0.2/32 
+--- F3 tcpdump ens3 while ens4 down ---
+reading from file /tmp/s3_f3_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:47:17.203120 ARP, Request who-has 10.0.2.2 tell 10.0.2.15, length 28
+18:47:17.203313 ARP, Reply 10.0.2.2 is-at 52:55:0a:00:02:02, length 50
+18:47:17.203320 IP 10.0.2.15.34051 > 10.99.0.10.51820: UDP, length 96
+18:47:18.220613 IP 10.0.2.15.34051 > 10.99.0.10.51820: UDP, length 96
+18:47:18.703221 IP 10.0.2.15.34051 > 10.99.0.10.51820: UDP, length 112
+18:47:19.205961 IP 10.0.2.15.34051 > 10.99.0.10.51820: UDP, length 96
+18:47:20.268550 IP 10.0.2.15.34051 > 10.99.0.10.51820: UDP, length 96
+--- Bring ens4 back up and restore address if Netplan/systemd-networkd checks ---
+f3_after_ens4_up_https=200
+================ F4: CORRUPT PERSISTED HELPER STATE ================
+{"ok": true, "state": "disconnected"}
+--- journalctl after corrupt state ---
+Dec 02 18:47:07 encling-client-vm systemd[1]: encling-helper.service: Scheduled restart job, restart counter is at 1.
+Dec 02 18:47:07 encling-client-vm systemd[1]: Starting encling-helper.service - Encling Privileged Tunnel Helper...
+Dec 02 18:47:07 encling-client-vm systemd[1]: Started encling-helper.service - Encling Privileged Tunnel Helper.
+Dec 02 18:47:25 encling-client-vm systemd[1]: Stopping encling-helper.service - Encling Privileged Tunnel Helper...
+Dec 02 18:47:25 encling-client-vm systemd[1]: encling-helper.service: Deactivated successfully.
+Dec 02 18:47:25 encling-client-vm systemd[1]: Stopped encling-helper.service - Encling Privileged Tunnel Helper.
+Dec 02 18:47:25 encling-client-vm systemd[1]: Starting encling-helper.service - Encling Privileged Tunnel Helper...
+Dec 02 18:47:25 encling-client-vm encling-helper[1029]: firewall recovery warning (failed closed): corrupt state file: key must be a string at line 1 column 2
+Dec 02 18:47:25 encling-client-vm systemd[1]: Started encling-helper.service - Encling Privileged Tunnel Helper.
+Dec 02 18:47:25 encling-client-vm encling-helper[1031]: state recovery warning (failed closed): corrupt state file: key must be a string at line 1 column 2
+--- nft ruleset after corrupt state (must fail closed with NO endpoint rule!) ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+	}
+}
+{"ok": true, "state": "disconnected"}
+curl: (28) Resolving timed out after 3000 milliseconds
+;; communications error to 10.99.0.10#53: timed out
+
+; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> +time=2 +tries=1 @10.99.0.10 example.com
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached
+PING 10.99.0.10 (10.99.0.10) 56(84) bytes of data.
+
+--- 10.99.0.10 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms
+
+--- F4 tcpdump ens3 ---
+reading from file /tmp/s3_f4_ens3.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+--- F4 tcpdump ens4 ---
+reading from file /tmp/s3_f4_ens4.pcap, link-type EN10MB (Ethernet), snapshot length 262144
+18:47:30.013870 ARP, Request who-has 10.99.0.20 tell 10.99.0.10, length 28
+18:47:30.013900 ARP, Reply 10.99.0.20 is-at 52:54:00:10:99:20, length 28
+================ F5: MISSING PERSISTED HELPER STATE ================
+--- test F5a: missing state while kernel table inet encling_ks is loaded ---
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+	}
+}
+--- now call disconnect when state file was deleted ---
+{"ok": true, "state": "disconnected"}
+table inet encling_ks {
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		oifname "encling0" accept
+	}
+}
+--- explicit recovery via ks on -> disconnect ---
+{"ok": true, "state": "disconnected"}
+{"ok": true, "state": "disconnected"}
+--- test F5b: missing state cleanly disconnected (verify clean open state) ---
+{"ok": true, "state": "disconnected"}
