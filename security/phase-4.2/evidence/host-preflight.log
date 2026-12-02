@@ -1,0 +1,2 @@
+BLOCKED: missing tools: qemu-system-x86_64 qemu-img cloud-localds. Install with: sudo apt update && sudo apt install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client
+EXIT_CODE=2
