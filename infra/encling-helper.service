@@ -1,12 +1,19 @@
 [Unit]
 Description=Encling Privileged Tunnel Helper
-After=network.target
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
 
 [Service]
 Type=simple
+ExecStartPre=/usr/local/bin/encling-helper --recover-firewall
 ExecStart=/usr/local/bin/encling-helper
+StateDirectory=encling
+Environment=ENCLING_HELPER_STATE_PATH=/var/lib/encling/helper-state.json
 Restart=always
-RestartSec=3
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target

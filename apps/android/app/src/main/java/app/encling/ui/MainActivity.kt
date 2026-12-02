@@ -17,6 +17,7 @@ import app.encling.auth.KeyStoreCrypto
 import app.encling.auth.NodeInfo
 import app.encling.tunnel.EnclingTunnel
 import app.encling.tunnel.VpnState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -44,6 +45,9 @@ class MainActivity : ComponentActivity() {
         tunnel = EnclingTunnel(applicationContext, crypto)
         tunnel.setInitialState(auth.isSignedIn())
 
+        lifecycleScope.launch {
+            tunnel.restoreIfRunningOrRecover()
+        }
         handleOAuthIntent(intent)
 
         setContent {
@@ -66,6 +70,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                    while (vpnState is VpnState.Connected) {
+                        delay(2_000)
+                        tunnel.refreshStats()
                     }
                 }
 
@@ -114,7 +122,7 @@ class MainActivity : ComponentActivity() {
                         lifecycleScope.launch {
                             withAccessToken { token ->
                                 api.deleteDevice(token, id).onSuccess {
-                                    crypto.putPlain("device_id", "")
+                                    crypto.remove("device_id")
                                     deviceId = null
                                 }
                             }
@@ -141,9 +149,11 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         if (data.scheme == "app.encling" || data.host == "encling.app") {
             lifecycleScope.launch {
-                auth.handleCallback(data, api).onSuccess {
-                    tunnel.setInitialState(true)
-                }
+                auth.handleCallback(data, api)
+                    .onSuccess { tunnel.setInitialState(true) }
+                    .onFailure { err ->
+                        tunnel.reportError(err.message ?: "Sign-in failed")
+                    }
             }
         }
     }
@@ -153,8 +163,17 @@ class MainActivity : ComponentActivity() {
         val first = block(token)
         val err = first.exceptionOrNull()
         if (err is ApiException && err.code == "token_expired") {
-            val refreshed = auth.refreshSession(api).getOrElse { return Result.failure(it) }
+            val refreshed = auth.refreshSession(api).getOrElse {
+                if (it is ApiException && (it.code == "invalid_refresh" || it.code == "account_suspended")) {
+                    tunnel.setInitialState(false)
+                }
+                return Result.failure(it)
+            }
             return block(refreshed)
+        }
+        if (err is ApiException && err.code == "account_suspended") {
+            auth.signOut()
+            tunnel.setInitialState(false)
         }
         return first
     }
@@ -164,14 +183,22 @@ class MainActivity : ComponentActivity() {
         if (devId == null) {
             val pubKey = tunnel.getOrCreateKeyPair().publicKey.toBase64()
             val regResult = withAccessToken { token -> api.registerDevice(token, pubKey) }
-            devId = regResult.getOrElse { return }
+            devId = regResult.getOrElse { err ->
+                val code = (err as? ApiException)?.code
+                tunnel.reportError(err.message ?: "Device registration failed", code)
+                return
+            }
             auth.setDeviceId(devId)
             onDeviceRegistered(devId)
         }
 
         val session = withAccessToken { token ->
             api.createSession(token, devId, node.id)
-        }.getOrElse { return }
+        }.getOrElse { err ->
+            val code = (err as? ApiException)?.code
+            tunnel.reportError(err.message ?: "Failed to create VPN session", code)
+            return
+        }
 
         tunnel.connect(node.region, session)
     }

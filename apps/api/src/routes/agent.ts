@@ -58,39 +58,81 @@ agentRoutes.post("/sync", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Nonce already used" } }, 401);
   }
 
-  const payload = JSON.parse(rawBody) as SyncPayload;
+  let payload: SyncPayload;
+  try {
+    payload = JSON.parse(rawBody) as SyncPayload;
+  } catch {
+    return c.json({ error: { code: "bad_request", message: "Invalid JSON body" } }, 400);
+  }
+
+  if (!Number.isInteger(payload.seq) || payload.seq < 1) {
+    return c.json({ error: { code: "bad_request", message: "Invalid sequence number" } }, 400);
+  }
+
   const month = new Date(now * 1000).toISOString().slice(0, 7);
+  let applied = false;
+  let reason: "duplicate" | "stale_sequence" | undefined;
+  let ackSeq = node.seq;
 
-  // Only apply usage deltas if seq advances.
-  if (typeof payload.seq === "number" && payload.seq > node.seq) {
-    await c.env.DB.prepare(
-      "UPDATE nodes SET last_seen = ?1, load = ?2, seq = ?3 WHERE id = ?4"
-    )
-      .bind(now, payload.load ?? 0, payload.seq, nodeId)
-      .run();
-
-    for (const item of payload.usage ?? []) {
-      const delta = Math.max(0, (item.rx ?? 0) + (item.tx ?? 0));
-      if (delta === 0) continue;
-
-      const dev = await c.env.DB.prepare(
-        "SELECT user_id FROM devices WHERE public_key = ?1"
-      )
-        .bind(item.publicKey)
-        .first<{ user_id: string }>();
-
-      if (dev) {
-        await c.env.DB.prepare(
-          "INSERT INTO usage_month (user_id, month, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(user_id, month) DO UPDATE SET bytes = bytes + excluded.bytes"
-        )
-          .bind(dev.user_id, month, delta)
-          .run();
-      }
-    }
-  } else {
+  if (payload.seq < node.seq) {
+    reason = "stale_sequence";
     await c.env.DB.prepare("UPDATE nodes SET last_seen = ?1, load = ?2 WHERE id = ?3")
       .bind(now, payload.load ?? 0, nodeId)
       .run();
+  } else if (payload.seq === node.seq) {
+    reason = "duplicate";
+    await c.env.DB.prepare("UPDATE nodes SET last_seen = ?1, load = ?2 WHERE id = ?3")
+      .bind(now, payload.load ?? 0, nodeId)
+      .run();
+  } else {
+    // Idempotency guard: each (node_id, seq) usage event can only be applied once.
+    let insertedEvent = false;
+    try {
+      await c.env.DB.prepare(
+        "INSERT INTO agent_usage_events (node_id, seq, applied_at) VALUES (?1, ?2, ?3)"
+      )
+        .bind(nodeId, payload.seq, now)
+        .run();
+      insertedEvent = true;
+    } catch {
+      reason = "duplicate";
+    }
+
+    if (insertedEvent) {
+      await c.env.DB.prepare(
+        "UPDATE nodes SET last_seen = ?1, load = ?2, seq = ?3 WHERE id = ?4 AND seq < ?3"
+      )
+        .bind(now, payload.load ?? 0, payload.seq, nodeId)
+        .run();
+
+      for (const item of payload.usage ?? []) {
+        const rx = Number.isFinite(item.rx) && item.rx > 0 ? Math.floor(item.rx) : 0;
+        const tx = Number.isFinite(item.tx) && item.tx > 0 ? Math.floor(item.tx) : 0;
+        const delta = rx + tx;
+        if (delta === 0) continue;
+
+        const dev = await c.env.DB.prepare(
+          "SELECT user_id FROM devices WHERE public_key = ?1"
+        )
+          .bind(item.publicKey)
+          .first<{ user_id: string }>();
+
+        if (dev) {
+          await c.env.DB.prepare(
+            "INSERT INTO usage_month (user_id, month, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(user_id, month) DO UPDATE SET bytes = bytes + excluded.bytes"
+          )
+            .bind(dev.user_id, month, delta)
+            .run();
+        }
+      }
+
+      applied = true;
+      ackSeq = payload.seq;
+    } else {
+      await c.env.DB.prepare("UPDATE nodes SET last_seen = ?1, load = ?2 WHERE id = ?3")
+        .bind(now, payload.load ?? 0, nodeId)
+        .run();
+    }
   }
 
   const quotaBytes = Number(c.env.QUOTA_BYTES || "21474836480");
@@ -108,7 +150,12 @@ agentRoutes.post("/sync", async (c) => {
     .bind(month, nodeId, now, quotaBytes)
     .all<{ publicKey: string; ip: string; expiresAt: number }>();
 
-  return c.json({ peers: peersRes.results ?? [] });
+  return c.json({
+    ackSeq,
+    applied,
+    ...(reason ? { reason } : {}),
+    peers: peersRes.results ?? [],
+  });
 });
 
 async function verifyEd25519(

@@ -1,23 +1,35 @@
 #cloud-config
-# infra/cloud-init.yaml — Encling WireGuard exit node bootstrap (Ubuntu)
+# infra/cloud-init.yaml — Encling WireGuard exit node bootstrap (Ubuntu 24.04 LTS)
 package_update: true
 package_upgrade: true
 
 packages:
   - wireguard
+  - wireguard-tools
   - nftables
   - unbound
   - unattended-upgrades
+  - dnsutils
+  - curl
+  - ca-certificates
 
 write_files:
   - path: /etc/sysctl.d/99-encling.conf
     permissions: "0644"
     content: |
       net.ipv4.ip_forward=1
+      net.ipv6.conf.all.forwarding=0
+      net.ipv6.conf.default.forwarding=0
+
+  - path: /etc/ssh/sshd_config.d/99-encling-hardening.conf
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      PermitRootLogin no
+      KbdInteractiveAuthentication no
 
 runcmd:
   - sysctl --system
-  - mkdir -p /etc/encling
-  - chmod 0700 /etc/encling
-  - umask 077 && wg genkey | tee /etc/wireguard/server.key | wg pubkey > /etc/wireguard/server.pub
-  - systemctl enable --now nftables unbound
+  - systemctl reload ssh || systemctl reload sshd || true
+  - install -d -m 0700 /etc/encling /var/lib/encling /etc/wireguard
+  - echo "Base VM ready. Upload encling-node-agent and run sudo ./infra/provision-node.sh"

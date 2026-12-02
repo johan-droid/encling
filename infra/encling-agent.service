@@ -7,12 +7,32 @@ Requires=wg-quick@wg0.service
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/encling-node-agent
+StateDirectory=encling
 Environment=ENCLING_NODE_ID=n1
 Environment=ENCLING_API_URL=https://api.encling.app
 Environment=ENCLING_AGENT_KEY_PATH=/etc/encling/agent.key
+Environment=ENCLING_STATE_PATH=/var/lib/encling/agent-state.json
 Environment=ENCLING_WG_IFACE=wg0
+EnvironmentFile=-/etc/encling/agent.env
 Restart=always
 RestartSec=5
+
+# Systemd sandboxing: retain only CAP_NET_ADMIN for WireGuard netlink operations.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+ReadWritePaths=/var/lib/encling
+ReadOnlyPaths=/etc/encling
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallFilter=@system-service @network-io
 
 [Install]
 WantedBy=multi-user.target

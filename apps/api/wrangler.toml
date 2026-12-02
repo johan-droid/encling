@@ -3,10 +3,37 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
+ENVIRONMENT = "development"
 QUOTA_BYTES = "21474836480"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "encling"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[env.staging]
+name = "encling-api-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+QUOTA_BYTES = "21474836480"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "encling-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[env.production]
+name = "encling-api-production"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+QUOTA_BYTES = "21474836480"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "encling-production"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"

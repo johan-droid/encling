@@ -1,20 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Encling Node Verification ==="
-echo "1. Checking IPv4 forwarding..."
-sysctl net.ipv4.ip_forward | grep -q "= 1"
+echo "=== Encling Node Health & Compliance Verification ==="
 
-echo "2. Checking WireGuard interface wg0..."
-sudo wg show wg0
+echo "1. Checking IPv4 forwarding and IPv6 forwarding policy..."
+[[ "$(sysctl -n net.ipv4.ip_forward)" == "1" ]]
+[[ "$(sysctl -n net.ipv6.conf.all.forwarding)" == "0" ]]
 
-echo "3. Checking Unbound DNS (10.8.0.1)..."
+echo "2. Checking WireGuard interface wg0 & egress/bandwidth counters..."
+wg show wg0
+wg show wg0 transfer || true
+
+echo "3. Checking nftables configuration & runtime table inet encling..."
+nft -c -f /etc/nftables.conf
+nft list table inet encling | grep -q "tcp dport 25 drop"
+nft list table inet encling | grep -q "masquerade"
+
+echo "4. Checking Unbound config and local DNS resolution (10.8.0.1)..."
+unbound-checkconf
+systemctl is-active --quiet unbound
 dig @10.8.0.1 example.com +short | head -n 3
 
-echo "4. Checking nftables rules (port 25 block & masquerade)..."
-sudo nft list table inet encling
+echo "5. Checking restricted encling-agent.service..."
+systemctl is-active --quiet encling-agent.service
+grep -q "CapabilityBoundingSet=CAP_NET_ADMIN" /etc/systemd/system/encling-agent.service
 
-echo "5. Checking encling-node-agent service..."
-systemctl is-active encling-node-agent
+echo "6. Checking key file permissions (must be 0600)..."
+[[ "$(stat -c '%a' /etc/wireguard/server.key)" == "600" ]]
+[[ "$(stat -c '%a' /etc/encling/agent.key)" == "600" ]]
 
-echo "All node checks passed."
+echo "All node health checks passed."

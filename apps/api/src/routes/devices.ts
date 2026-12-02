@@ -78,7 +78,11 @@ deviceRoutes.delete("/:id", async (c) => {
 function isValidWireGuardPublicKey(key: string): boolean {
   try {
     const raw = atob(key);
-    return raw.length === 32;
+    if (raw.length !== 32) return false;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw.charCodeAt(i) !== 0) return true;
+    }
+    return false;
   } catch {
     return false;
   }

@@ -13,6 +13,38 @@ use std::os::unix::net::UnixStream;
 
 #[cfg(unix)]
 const HELPER_SOCK: &str = "/run/encling.sock";
+#[cfg(unix)]
+const HELPER_TOKEN_PATH: &str = "/run/encling-helper.token";
+#[cfg(windows)]
+const HELPER_PIPE: &str = r"\\.\pipe\encling";
+#[cfg(windows)]
+const HELPER_TOKEN_PATH: &str = r"C:\ProgramData\Encling\helper.token";
+
+fn load_helper_token() -> Result<String, String> {
+    if let Ok(tok) = std::env::var("ENCLING_HELPER_TOKEN") {
+        if !tok.trim().is_empty() {
+            return Ok(tok.trim().to_string());
+        }
+    }
+    let tok = std::fs::read_to_string(HELPER_TOKEN_PATH)
+        .map_err(|e| format!("failed to read {HELPER_TOKEN_PATH}: {e}"))?;
+    let trimmed = tok.trim();
+    if !trimmed.is_empty() {
+        return Ok(trimmed.to_string());
+    }
+    Err("helper authentication token unavailable".to_string())
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionParams {
+    address: String,
+    dns: String,
+    peer_public_key: String,
+    endpoint: String,
+    allowed_ips: Vec<String>,
+    keepalive: u16,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +77,11 @@ struct PkceStart {
     port: u16,
 }
 
-fn send_helper_command(payload: serde_json::Value) -> Result<HelperReply, String> {
+fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, String> {
+    let token = load_helper_token()?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("token".to_string(), serde_json::Value::String(token));
+    }
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     let len = u32::try_from(bytes.len()).map_err(|_| "payload too large".to_string())?;
 
@@ -65,14 +101,110 @@ fn send_helper_command(payload: serde_json::Value) -> Result<HelperReply, String
         serde_json::from_slice(&reply_buf).map_err(|e| e.to_string())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        Err("Windows named pipe client: connect to \\\\.\\pipe\\encling".to_string())
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
+        };
+
+        let pipe_wide: Vec<u16> = HELPER_PIPE.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = unsafe {
+            CreateFileW(
+                pipe_wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_NONE,
+                null_mut(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err("failed to open \\\\.\\pipe\\encling".to_string());
+        }
+
+        let mut frame = Vec::with_capacity(4 + bytes.len());
+        frame.extend_from_slice(&len.to_be_bytes());
+        frame.extend_from_slice(&bytes);
+
+        let mut written = 0u32;
+        let write_ok = unsafe {
+            WriteFile(handle, frame.as_ptr(), frame.len() as u32, &mut written, null_mut())
+        } != 0
+            && written as usize == frame.len();
+        if !write_ok {
+            unsafe { CloseHandle(handle) };
+            return Err("failed writing request to named pipe".to_string());
+        }
+
+        let mut len_buf = [0u8; 4];
+        let mut read = 0u32;
+        let got_len = unsafe {
+            ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut())
+        } != 0
+            && read == 4;
+        if !got_len {
+            unsafe { CloseHandle(handle) };
+            return Err("failed reading reply length from named pipe".to_string());
+        }
+
+        let reply_len = u32::from_be_bytes(len_buf) as usize;
+        if reply_len == 0 || reply_len > 64 * 1024 {
+            unsafe { CloseHandle(handle) };
+            return Err("invalid reply length from named pipe".to_string());
+        }
+        let mut reply_buf = vec![0u8; reply_len];
+        let mut offset = 0usize;
+        while offset < reply_len {
+            let mut chunk = 0u32;
+            let ok = unsafe {
+                ReadFile(
+                    handle,
+                    reply_buf[offset..].as_mut_ptr(),
+                    (reply_len - offset) as u32,
+                    &mut chunk,
+                    null_mut(),
+                )
+            } != 0;
+            if !ok || chunk == 0 {
+                unsafe { CloseHandle(handle) };
+                return Err("truncated reply from named pipe".to_string());
+            }
+            offset += chunk as usize;
+        }
+        unsafe { CloseHandle(handle) };
+        serde_json::from_slice(&reply_buf).map_err(|e| e.to_string())
+    }
+}
+
+fn load_or_create_wg_private_key_b64() -> Result<String, String> {
+    let entry = keyring::Entry::new("encling", "wg_private_key").map_err(|e| e.to_string())?;
+    match entry.get_password() {
+        Ok(val) => Ok(val),
+        Err(_) => {
+            let secret = StaticSecret::random_from_rng(rand::thread_rng());
+            let b64 = B64.encode(secret.to_bytes());
+            entry.set_password(&b64).map_err(|e| e.to_string())?;
+            Ok(b64)
+        }
     }
 }
 
 #[tauri::command]
-fn helper_connect(config: TunnelConfig) -> Result<HelperReply, String> {
+fn helper_connect(session: SessionParams) -> Result<HelperReply, String> {
+    // Private key stays in Rust/keyring and never passes through WebView JS.
+    let private_key = load_or_create_wg_private_key_b64()?;
+    let config = TunnelConfig {
+        private_key,
+        address: session.address,
+        dns: session.dns,
+        peer_public_key: session.peer_public_key,
+        endpoint: session.endpoint,
+        allowed_ips: session.allowed_ips,
+        keepalive: session.keepalive,
+    };
     send_helper_command(serde_json::json!({ "cmd": "connect", "config": config }))
 }
 
@@ -93,16 +225,7 @@ fn helper_set_killswitch(on: bool) -> Result<HelperReply, String> {
 
 #[tauri::command]
 fn get_or_create_wg_public_key() -> Result<String, String> {
-    let entry = keyring::Entry::new("encling", "wg_private_key").map_err(|e| e.to_string())?;
-    let priv_b64 = match entry.get_password() {
-        Ok(val) => val,
-        Err(_) => {
-            let secret = StaticSecret::random_from_rng(rand::thread_rng());
-            let b64 = B64.encode(secret.to_bytes());
-            entry.set_password(&b64).map_err(|e| e.to_string())?;
-            b64
-        }
-    };
+    let priv_b64 = load_or_create_wg_private_key_b64()?;
     let priv_bytes: [u8; 32] = B64
         .decode(priv_b64)
         .map_err(|e| e.to_string())?
@@ -159,6 +282,31 @@ fn await_loopback_code(port: u16) -> Result<String, String> {
     Ok(code)
 }
 
+#[tauri::command]
+fn open_oauth_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") {
+        return Err("invalid OAuth URL scheme".to_string());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("unsupported platform".to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -168,7 +316,8 @@ fn main() {
             helper_set_killswitch,
             get_or_create_wg_public_key,
             start_loopback_pkce,
-            await_loopback_code
+            await_loopback_code,
+            open_oauth_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running encling desktop");

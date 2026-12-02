@@ -13,7 +13,6 @@ class AuthManager(
     private val baseUrl: String = "https://api.encling.app"
 ) {
     private val redirectUri = "app.encling://auth/callback"
-    private var pendingVerifier: String? = null
 
     fun isSignedIn(): Boolean = crypto.getDecrypted("refresh_token") != null
 
@@ -28,11 +27,19 @@ class AuthManager(
     fun startOAuth(provider: String, inviteCode: String?) {
         val random = ByteArray(32)
         SecureRandom().nextBytes(random)
-        val verifier = Base64.encodeToString(random, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        pendingVerifier = verifier
+        val verifier = Base64.encodeToString(
+            random,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        // Persist PKCE verifier encrypted in Keystore so process death during Custom Tabs does not break sign-in.
+        crypto.putEncrypted("pending_pkce_verifier", verifier)
 
-        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-        val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = Base64.encodeToString(
+            digest,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
 
         val uriBuilder = Uri.parse("$baseUrl/v1/auth/$provider/start")
             .buildUpon()
@@ -49,9 +56,9 @@ class AuthManager(
     suspend fun handleCallback(uri: Uri, apiClient: ApiClient): Result<Unit> {
         val code = uri.getQueryParameter("code")
             ?: return Result.failure(IllegalArgumentException("Missing authorization code"))
-        val verifier = pendingVerifier
+        val verifier = crypto.getDecrypted("pending_pkce_verifier")?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IllegalStateException("No pending PKCE verifier"))
-        pendingVerifier = null
+        crypto.remove("pending_pkce_verifier")
 
         return apiClient.exchangeCode(code, verifier).map { tokens ->
             crypto.putPlain("access_token", tokens.accessToken)
@@ -67,7 +74,7 @@ class AuthManager(
             crypto.putEncrypted("refresh_token", tokens.refreshToken)
             tokens.accessToken
         }.onFailure { err ->
-            if (err is ApiException && err.code == "invalid_refresh") {
+            if (err is ApiException && (err.code == "invalid_refresh" || err.code == "account_suspended")) {
                 signOut()
             }
         }

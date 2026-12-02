@@ -1,0 +1,5 @@
+RTNETLINK answers: Operation not permitted
+tcpdump: any: You don't have permission to perform this capture on that device
+(socket: Operation not permitted)
+netlink: Error: cache initialization failed: Operation not permitted
+sudo: a password is required

@@ -8,14 +8,24 @@ export const requireAuth = createMiddleware<AppContext>(async (c, next) => {
     return c.json({ error: { code: "token_expired", message: "Missing bearer token" } }, 401);
   }
   const token = header.slice("Bearer ".length).trim();
+  let claims;
   try {
-    const claims = await verifyAccessToken(c.env.JWT_PUBLIC_KEY, token);
-    c.set("userId", claims.sub);
-    if (claims.did) {
-      c.set("deviceId", claims.did);
-    }
-    await next();
+    claims = await verifyAccessToken(c.env.JWT_PUBLIC_KEY, token);
   } catch {
     return c.json({ error: { code: "token_expired", message: "Access token expired or invalid" } }, 401);
   }
+
+  const user = await c.env.DB.prepare("SELECT status FROM users WHERE id = ?1")
+    .bind(claims.sub)
+    .first<{ status: string }>();
+
+  if (!user || user.status !== "active") {
+    return c.json({ error: { code: "account_suspended", message: "Account is suspended" } }, 403);
+  }
+
+  c.set("userId", claims.sub);
+  if (claims.did) {
+    c.set("deviceId", claims.did);
+  }
+  await next();
 });

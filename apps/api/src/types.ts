@@ -2,6 +2,7 @@ export interface Env {
   DB: D1Database;
   JWT_PRIVATE_KEY: string;
   JWT_PUBLIC_KEY: string;
+  ENROLL_ADMIN_TOKEN?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;

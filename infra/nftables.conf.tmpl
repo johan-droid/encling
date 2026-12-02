@@ -1,0 +1,32 @@
+# infra/nftables.conf.tmpl — rendered by infra/provision-node.sh with real __EXT_IF__
+table inet encling
+delete table inet encling
+
+table inet encling {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        iifname "lo" accept
+        ct state established,related accept
+        iifname "wg0" udp dport 53 accept
+        iifname "wg0" tcp dport 53 accept
+        udp dport 53 drop
+        tcp dport 53 drop
+        iifname "__EXT_IF__" udp dport 51820 accept
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+        # Drop all IPv6 forwarding on the VPN interface (v1 is IPv4-only).
+        iifname "wg0" meta nfproto ipv6 drop
+        oifname "wg0" meta nfproto ipv6 drop
+        ct state established,related accept
+        iifname "wg0" oifname "wg0" drop
+        iifname "wg0" tcp dport 25 drop
+        iifname "wg0" oifname "__EXT_IF__" accept
+    }
+
+    chain post {
+        type nat hook postrouting priority 100;
+        oifname "__EXT_IF__" ip saddr 10.8.0.0/24 masquerade
+    }
+}

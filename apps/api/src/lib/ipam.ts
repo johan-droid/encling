@@ -9,7 +9,7 @@ export interface LeaseResult {
 
 /**
  * Allocates or renews a /32 IPv4 lease in 10.8.0.2–10.8.0.254 for a device on a node.
- * Retries on primary-key conflict to handle concurrent allocations safely.
+ * Handles concurrent allocations for both the same device and different devices safely.
  */
 export async function allocateLeaseIp(
   db: D1Database,
@@ -20,7 +20,6 @@ export async function allocateLeaseIp(
 ): Promise<LeaseResult | null> {
   const expiresAt = now + ttlSeconds;
 
-  // Check if device already has a lease on this node and renew it.
   const existing = await db
     .prepare("SELECT ip FROM leases WHERE node_id = ?1 AND device_id = ?2")
     .bind(nodeId, deviceId)
@@ -40,7 +39,7 @@ export async function allocateLeaseIp(
     .bind(nodeId, now)
     .run();
 
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     const rows = await db
       .prepare("SELECT ip FROM leases WHERE node_id = ?1")
       .bind(nodeId)
@@ -69,7 +68,19 @@ export async function allocateLeaseIp(
         .run();
       return { ip: candidate, expiresAt };
     } catch {
-      // Primary key or unique index conflict from concurrent request; retry.
+      // Check whether a concurrent request already created a lease for this exact device.
+      const concurrent = await db
+        .prepare("SELECT ip FROM leases WHERE node_id = ?1 AND device_id = ?2")
+        .bind(nodeId, deviceId)
+        .first<{ ip: string }>();
+      if (concurrent) {
+        await db
+          .prepare("UPDATE leases SET expires_at = ?1 WHERE node_id = ?2 AND ip = ?3")
+          .bind(expiresAt, nodeId, concurrent.ip)
+          .run();
+        return { ip: concurrent.ip, expiresAt };
+      }
+      // Otherwise another device took the candidate IP; retry with fresh pool scan.
     }
   }
 

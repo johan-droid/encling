@@ -124,6 +124,8 @@ authRoutes.get("/:provider/callback", async (c) => {
       .bind(newUserId, identity.email, provider, identity.sub, now)
       .run();
     user = { id: newUserId, status: "active" };
+  } else if (user.status !== "active") {
+    return c.json({ error: { code: "account_suspended", message: "Account is suspended" } }, 403);
   }
 
   const oneTimeCode = randomTokenBase64Url(32);
@@ -155,6 +157,14 @@ authRoutes.post("/token", async (c) => {
 
   if (!row || !(await verifyPkce(body.verifier, row.app_challenge))) {
     return c.json({ error: { code: "bad_request", message: "Invalid code or verifier" } }, 400);
+  }
+
+  const user = await c.env.DB.prepare("SELECT status FROM users WHERE id = ?1")
+    .bind(row.user_id)
+    .first<{ status: string }>();
+
+  if (!user || user.status !== "active") {
+    return c.json({ error: { code: "account_suspended", message: "Account is suspended" } }, 403);
   }
 
   const refreshToken = randomTokenBase64Url(32);
@@ -198,6 +208,17 @@ authRoutes.post("/refresh", async (c) => {
       .bind(hash)
       .run();
     return c.json({ error: { code: "invalid_refresh", message: "Refresh token invalid or reused" } }, 401);
+  }
+
+  const user = await c.env.DB.prepare("SELECT status FROM users WHERE id = ?1")
+    .bind(row.user_id)
+    .first<{ status: string }>();
+
+  if (!user || user.status !== "active") {
+    await c.env.DB.prepare("DELETE FROM refresh_tokens WHERE family = ?1")
+      .bind(row.family)
+      .run();
+    return c.json({ error: { code: "account_suspended", message: "Account is suspended" } }, 403);
   }
 
   let verifiedDeviceId: string | undefined;
