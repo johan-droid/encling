@@ -3,7 +3,7 @@
 - **Repository**: `johan-droid/encling`
 - **Branch**: `security/remediation-w3-w12-android-api-audit`
 - **Base commit (`main`)**: `6b8a0f4ee7956e7e0e62b064b35be4cdde61ff0e`
-- **Implementation commit**: the campaign commit on this branch (exact SHA in §9, recorded after commit)
+- **Implementation commit**: `32ea206b3b3211134d8012b0d20dae909cc22280` (see §9)
 - **Verification log**: [`evidence/10-w3-w12-android-api-impl.log`](evidence/10-w3-w12-android-api-impl.log)
 - **Pushed / merged / deployed / released**: **NO**
 - **Private beta recommendation**: **NO-GO** (cross-platform beta blocked on Windows and Android runtime validation; see §7)
@@ -119,3 +119,14 @@ blocking matrix is in [`BETA-READINESS.md`](BETA-READINESS.md).
 - Android restore logic is JVM-tested but not executed against a real `VpnService`/`KeyStore`.
 - API admin bootstrap depends on `ENROLL_ADMIN_TOKEN` being provisioned out-of-band; the deployment
   runbook must supply it.
+
+## 9. Commit provenance
+
+| Item | Value |
+|---|---|
+| Branch | `security/remediation-w3-w12-android-api-audit` |
+| Base (`main`) | `6b8a0f4ee7956e7e0e62b064b35be4cdde61ff0e` |
+| Implementation commit | `32ea206b3b3211134d8012b0d20dae909cc22280` |
+| Implementation commit contents | 20 modified files + 11 new source/test/migration/evidence files (see §5) |
+| Final branch tip | the documentation commit that contains this report (`git rev-parse HEAD`); its parent is the implementation commit above |
+| Remote state | not pushed, not merged, not deployed, not released |
