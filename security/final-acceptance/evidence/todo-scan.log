@@ -1,0 +1,2 @@
+$ git grep -nE "TODO|FIXME|XXX|unimplemented!|todo!" -- apps/*/src apps/*/app/src
+EXIT=1

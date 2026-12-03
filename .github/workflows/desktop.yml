@@ -5,7 +5,7 @@ on:
     paths:
       - "apps/desktop/**"
   push:
-    branches: [main]
+    branches: [main, "security/**", "release/**"]
     tags: ["v*"]
     paths:
       - "apps/desktop/**"
@@ -29,7 +29,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt -- --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --locked
       - run: cargo build --release --locked
 
   desktop-build:
@@ -48,3 +48,10 @@ jobs:
       - run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
       - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true

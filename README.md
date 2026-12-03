@@ -10,7 +10,7 @@ Open-source, self-hosted WireGuard VPN platform with hybrid control-plane/data-p
 - `apps/desktop/` — Desktop client (Tauri 2 UI + Rust privileged helper `encling-helper`, `Cargo.lock` v3, Rust/Cargo >= 1.75)
 - `apps/android/` — Android client (Kotlin, Jetpack Compose, `com.wireguard.android:tunnel`, JDK 17 + Gradle 8.10.2)
 - `infra/` — Ubuntu 24.04 node provisioning (`cloud-init.yaml`, `provision-node.sh`, `nftables.conf.tmpl`, `unbound.conf`, systemd units)
-- `docs/` — [Architecture](docs/architecture.md), [API](docs/api.md), [Security](docs/security.md), [Runbook](docs/runbook.md), [Privacy](docs/privacy.md)
+- `docs/` — [Architecture](docs/architecture.md), [API](docs/api.md), [Security](docs/security.md), [Runbook](docs/runbook.md), [Privacy](docs/privacy.md), [Capability Matrix](docs/capability-matrix.md)
 
 ## Quick Build & Test Commands
 - **API**: `cd apps/api && npm ci && npm run typecheck && npm test`
@@ -23,3 +23,4 @@ Open-source, self-hosted WireGuard VPN platform with hybrid control-plane/data-p
 ## Current Platform Verification Status
 - **Linux (Node + Helper + API Reconciliation)**: Validated live across Ubuntu 24.04 KVM VMs (tunnel, DNS/IPv6 leak prevention, strict kill switch, crash/reboot recovery, API reconciliation).
 - **Android & Windows**: Source-audited and updated with unit tests; **live physical-device / Windows-host runtime verification has not yet been executed** (see `security/unified-remediation/BETA-READINESS.md`).
+- **Release decision**: **NO-GO** for a private beta on current evidence — see [`security/final-acceptance/ACCEPTANCE-REPORT.md`](security/final-acceptance/ACCEPTANCE-REPORT.md), [`TEST-MATRIX.md`](security/final-acceptance/TEST-MATRIX.md) and [`docs/capability-matrix.md`](docs/capability-matrix.md) for what is verified versus blocked.

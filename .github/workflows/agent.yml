@@ -6,7 +6,7 @@ on:
       - "apps/node-agent/**"
       - "infra/**"
   push:
-    branches: [main]
+    branches: [main, "security/**", "release/**"]
     tags: ["v*"]
     paths:
       - "apps/node-agent/**"
@@ -25,7 +25,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt -- --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --locked
       - run: cargo build --release
       - name: Infra template & systemd validation
         working-directory: .
@@ -35,3 +35,10 @@ jobs:
         with:
           name: encling-node-agent-linux-x86_64
           path: apps/node-agent/target/release/encling-node-agent
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true

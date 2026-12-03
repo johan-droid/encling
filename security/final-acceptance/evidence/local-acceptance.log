@@ -1,0 +1,232 @@
+
+=== environment ===
+Linux pop-os 7.2.15-76070215-generic #202611011338~1794956660~24.04~3bf1542 SMP PREEMPT_DYNAMIC Tue N x86_64 x86_64 x86_64 GNU/Linux
+rustc 1.98.1 (48a229cea 2026-09-01)
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+v24.22.1
+11.19.1
+
+=== helper-fmt ===
+$ cargo fmt -- --check
+EXIT(helper-fmt)=0
+
+=== helper-clippy ===
+$ cargo clippy --offline --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.10s
+EXIT(helper-clippy)=0
+
+=== helper-clippy-windows ===
+$ cargo clippy --offline --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s
+EXIT(helper-clippy-windows)=0
+
+=== helper-test ===
+$ cargo test --offline --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/main.rs (target/debug/deps/encling_helper-a3707eaa179ab1e7)
+
+running 33 tests
+test tests::roundtrips_length_prefixed_frames ... ok
+test tests::rejects_postup_hook_in_config_json ... ok
+test tests::validates_clean_config_and_rejects_bad_endpoint ... ok
+test windows_policy::tests::w10_watchdog_never_reports_healthy_without_interface_and_fresh_handshake ... ok
+test tests::regression_missing_state_disconnect_clears_orphaned_killswitch ... ok
+test tests::regression_unauthorized_local_helper_request_rejected ... ok
+test windows_policy::tests::w11_uninstall_removes_only_encling_owned_state ... ok
+test windows_policy::tests::w12_reported_state_requires_fresh_handshake_and_healthy_probe ... ok
+test tests::regression_corrupt_helper_state_fails_closed_with_strict_killswitch ... ok
+test windows_policy::tests::w12_ipc_rejects_oversized_malformed_unknown_and_extra_fields ... ok
+test windows_policy::tests::w3_tunnel_identity_is_consistent_across_install_uninstall_and_status ... ok
+test tests::regression_status_reports_real_wg_handshake_and_traffic_counters ... ok
+test windows_policy::tests::w4_parses_a_complete_snapshot_and_rejects_incomplete_ones ... ok
+test windows_policy::tests::w4_killswitch_never_weakens_to_allow_outbound_and_never_uses_allprofiles ... ok
+test windows_policy::tests::w4_partial_apply_rolls_back_every_profile_it_touched ... ok
+test windows_policy::tests::w4_refuses_to_arm_when_a_profile_is_not_configured ... ok
+test windows_policy::tests::w4_recovery_journal_round_trips_and_rejects_corruption ... ok
+test windows_policy::tests::w4_restore_verification_detects_failed_and_drifted_profiles ... ok
+test windows_policy::tests::w4_restore_fails_closed_when_current_state_cannot_be_read ... ok
+test windows_policy::tests::w5_tokens_come_from_full_entropy_and_never_from_clock_or_pid ... ok
+test windows_policy::tests::w6_pipe_dacl_grants_only_system_admins_and_the_owner ... ok
+test windows_policy::tests::w7_acl_descriptors_have_no_inheritance_and_no_users_group ... ok
+test windows_policy::tests::w7_sddl_verification_accepts_only_protected_owner_only_dacls ... ok
+test windows_policy::tests::w8_install_plan_keeps_the_config_durable_and_registers_boot_recovery ... ok
+test windows_policy::tests::w7_error_and_log_args_never_contain_keys_or_tokens ... ok
+test windows_policy::tests::w4_restore_restores_only_encling_owned_profiles ... ok
+test windows_policy::tests::w9_teardown_restores_dhcp_dns_and_removes_ipv6_blocks ... ok
+test windows_policy::tests::w9_dns_is_configured_per_family_and_ipv6_leaks_are_blocked ... ok
+test tests::regression_partial_network_config_failure_rolls_back_and_cleans_key ... ok
+test tests::regression_reachable_requires_fresh_handshake_and_probe ... ok
+test tests::regression_killswitch_nft_and_persistence_across_helper_restart ... ok
+test tests::regression_connect_stores_resolver_and_disconnect_clears_it ... ok
+test tests::regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+EXIT(helper-test)=0
+
+=== helper-check-windows ===
+$ cargo check --offline --target x86_64-pc-windows-gnu --all-targets
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s
+EXIT(helper-check-windows)=0
+
+=== helper-build ===
+$ cargo build --offline --release --locked
+    Finished `release` profile [optimized] target(s) in 0.03s
+EXIT(helper-build)=0
+
+=== tauri-fmt ===
+$ cargo fmt -- --check
+EXIT(tauri-fmt)=0
+
+=== tauri-clippy ===
+$ cargo clippy --offline --all-targets -- -D warnings
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.85s
+EXIT(tauri-clippy)=0
+
+=== tauri-test ===
+$ cargo test --offline --locked
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.44s
+     Running unittests src/main.rs (target/debug/deps/encling_desktop-1a9c3ef9d115410b)
+
+running 4 tests
+test ipc_schema::connect_requires_the_complete_config_schema ... ok
+test windows_compile_guard::windows_sys_feature_win32_system_io_is_declared ... ok
+test ipc_schema::request_schema_allows_only_known_commands ... ok
+test ipc_schema::reply_schema_rejects_unknown_fields_states_and_oversized_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT(tauri-test)=0
+
+=== tauri-check ===
+$ cargo check --offline --locked
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.66s
+EXIT(tauri-check)=0
+
+=== agent-fmt ===
+$ cargo fmt -- --check
+EXIT(agent-fmt)=0
+
+=== agent-clippy ===
+$ cargo clippy --offline --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+EXIT(agent-clippy)=0
+
+=== agent-test ===
+$ cargo test --offline --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/main.rs (target/debug/deps/encling_node_agent-ac66cbfa88b79dce)
+
+running 7 tests
+test tests::parses_wg_dump_and_computes_deltas ... ok
+test tests::regression_agent_refuses_health_sync_when_wg_interface_down ... ok
+test tests::generates_agent_key_with_0600_and_derives_pubkey ... ok
+test tests::regression_expired_peer_removed_after_node_agent_restart ... ok
+test tests::regression_api_outage_and_recovery_enforces_local_expiry_and_recovers ... ok
+test tests::regression_node_agent_restart_during_usage_reporting_preserves_seq_and_delta ... ok
+test tests::signs_sync_request_matching_canonical_format ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+EXIT(agent-test)=0
+
+=== agent-build ===
+$ cargo build --offline --release --locked
+    Finished `release` profile [optimized] target(s) in 0.14s
+EXIT(agent-build)=0
+
+=== api-typecheck ===
+$ npm run typecheck
+
+> encling-api@0.1.0 typecheck
+> tsc --noEmit
+
+EXIT(api-typecheck)=0
+
+=== api-test ===
+$ npm test
+
+> encling-api@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/ashutoshsahoo/Downloads/Encling /encling/apps/api
+
+ ✓ test/core.test.ts (3 tests) 14ms
+ ✓ test/security.test.ts (3 tests) 46ms
+ ✓ test/infra.test.ts (3 tests) 58ms
+stderr | test/audit.test.ts > API administrator identity, audit attribution & authorization > rolls back the state change when the audit transaction fails
+Error: simulated failure
+    at Object.run (/home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/harness.ts:57:29)
+    at Object.batch (/home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/harness.ts:67:32)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/routes/admin.ts:128:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/lib/admin.ts:86:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/index.ts:22:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/hono-base.js:286:21
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/audit.test.ts:185:17 {
+  code: 'ERR_SQLITE_ERROR',
+  errcode: 1811,
+  errstr: 'constraint failed'
+}
+
+ ✓ test/remediation.test.ts (6 tests) 81ms
+ ✓ test/audit.test.ts (9 tests) 99ms
+
+ Test Files  5 passed (5)
+      Tests  24 passed (24)
+   Start at  13:31:18
+   Duration  797ms (transform 384ms, setup 0ms, collect 1.16s, tests 297ms, environment 1ms, prepare 603ms)
+
+EXIT(api-test)=0
+
+=== api-audit ===
+$ npm audit --omit=dev --audit-level=high
+found 0 vulnerabilities
+EXIT(api-audit)=0
+
+=== infra-templates ===
+$ ./infra/test-infra-templates.sh
+1. Checking shell script syntax...
+2. Checking nftables template rendering (dynamic interface substitution)...
+3. Checking systemd service hardening & boot ordering...
+4. Checking git-tracked files for leaked private keys or secrets...
+All static infra checks passed.
+EXIT(infra-templates)=0
+
+=== helper-test-windows-target-compile ===
+$ cargo test --target x86_64-pc-windows-gnu --no-run
+   Compiling encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+error: linker `x86_64-w64-mingw32-gcc` not found
+  |
+  = note: No such file or directory (os error 2)
+
+error: could not compile `encling-helper` (bin "encling-helper" test) due to 1 previous error
+EXIT(helper-test-windows-compile)=101
+BLOCKED(helper-test-windows-compile): cross-linker x86_64-w64-mingw32-gcc is not installed on this host; compilation of all Windows targets is covered by cargo check/clippy above.
+
+=== tracked-secret-scan ===
+RESULT=NO_PRIVATE_KEYS_OR_TOKENS_FOUND
+RESULT=NO_API_TOKENS_FOUND
+
+=== diff-check ===
+EXIT(diff-check)=0
+
+=== blocked ===
+BLOCKED windows-runtime: no Windows host/VM on this machine. The Windows-only helper
+  tests require windows-latest (desktop.yml helper-test matrix) or a Windows 10/11 VM
+  with WireGuard for Windows and administrator rights.
+BLOCKED tauri-windows-target: cross-check fails in tauri-winres because
+  x86_64-w64-mingw32-windres is not installed on this host.
+BLOCKED android-gradle: no JDK 17, Android SDK, Gradle wrapper, emulator or device.
+  Authoritative path: .github/workflows/android.yml (Temurin 17, Gradle 8.10.2).
+BLOCKED ci-runs: GitHub API/network not reachable from this host; no run URLs.
+BLOCKED linux-vm-e2e: the QEMU two-VM lab images required for live tunnel/DNS/firewall
+  scenarios are not present on this host.
+
+OVERALL=PASS

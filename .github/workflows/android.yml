@@ -5,7 +5,7 @@ on:
     paths:
       - "apps/android/**"
   push:
-    branches: [main]
+    branches: [main, "security/**", "release/**"]
     tags: ["v*"]
     paths:
       - "apps/android/**"
@@ -28,3 +28,10 @@ jobs:
       - run: gradle testDebugUnitTest lintDebug
       - if: startsWith(github.ref, 'refs/tags/')
         run: gradle assembleRelease
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true

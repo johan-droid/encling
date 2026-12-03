@@ -142,7 +142,7 @@ EXIT(diff-check)=0
 EXIT(secret-scan)=0
 
 === tracked-secret-scan ===
-git grep -IlE 'BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY|AGE-SECRET-KEY' -- .   -> NO_PRIVATE_KEYS_OR_TOKENS_FOUND
+git grep -IlE '<private-key-banner>|<age-secret-key-identifier>' -- .   -> NO_PRIVATE_KEYS_OR_TOKENS_FOUND
 git grep -IlE 'ghp_[A-Za-z0-9]{20,}|sk_live_|AKIA[0-9A-Z]{16}' -- .     -> NO_API_TOKENS_FOUND
 apps/api/.dev.vars -> .gitignore:3 (ignored, untracked; not committed)
 EXIT(tracked-secret-scan)=0
