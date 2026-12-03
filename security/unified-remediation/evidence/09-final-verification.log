@@ -1,0 +1,128 @@
+=== FINAL GIT STATE ===
+main
+0af656167845f58437397cccc17391fa0a313e82
+## main...origin/main
+ M .github/workflows/agent.yml
+ M .github/workflows/api.yml
+ M .github/workflows/desktop.yml
+ M README.md
+ M apps/android/app/src/main/java/app/encling/auth/ApiClient.kt
+ M apps/android/app/src/main/java/app/encling/auth/AuthManager.kt
+ M apps/android/app/src/main/java/app/encling/auth/KeyStoreCrypto.kt
+ M apps/android/app/src/main/java/app/encling/tunnel/EnclingBootReceiver.kt
+ M apps/android/app/src/main/java/app/encling/tunnel/EnclingTunnel.kt
+ M apps/android/app/src/main/java/app/encling/ui/MainActivity.kt
+ M apps/android/app/src/test/java/app/encling/TunnelConfigAndHandshakeTest.kt
+ M apps/api/src/routes/admin.ts
+ M apps/api/src/routes/agent.ts
+ M apps/api/src/routes/auth.ts
+ M apps/api/src/routes/devices.ts
+ M apps/api/test/infra.test.ts
+ M apps/api/test/remediation.test.ts
+ M apps/desktop/helper/Cargo.lock
+ M apps/desktop/helper/Cargo.toml
+ M apps/desktop/helper/src/main.rs
+ M apps/desktop/src-tauri/Cargo.lock
+ M apps/desktop/src-tauri/Cargo.toml
+ M apps/desktop/src-tauri/src/main.rs
+ M apps/node-agent/Cargo.lock
+ M apps/node-agent/Cargo.toml
+ M apps/node-agent/src/main.rs
+ M docs/api.md
+ M docs/runbook.md
+ M docs/security.md
+ M infra/encling-agent.service
+ M infra/provision-node.sh
+ M infra/test-infra-templates.sh
+?? apps/android/app/src/test/java/app/encling/AuthRedirectTest.kt
+?? apps/api/migrations/0004_audit.sql
+?? apps/desktop/src-tauri/gen/schemas/windows-schema.json
+?? security/unified-remediation/
+=== API TESTS, TYPECHECK & AUDIT ===
+
+> encling-api@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/ashutoshsahoo/Downloads/Encling /encling/apps/api
+
+ ✓ test/core.test.ts (3 tests) 11ms
+ ✓ test/security.test.ts (3 tests) 34ms
+ ✓ test/infra.test.ts (3 tests) 37ms
+ ✓ test/remediation.test.ts (6 tests) 60ms
+
+ Test Files  4 passed (4)
+      Tests  15 passed (15)
+   Start at  03:51:19
+   Duration  619ms (transform 275ms, setup 0ms, collect 694ms, tests 142ms, environment 1ms, prepare 366ms)
+
+
+> encling-api@0.1.0 typecheck
+> tsc --noEmit
+
+found 0 vulnerabilities
+=== NODE-AGENT FMT, CLIPPY, TEST, RELEASE BUILD ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running unittests src/main.rs (apps/node-agent/target/debug/deps/encling_node_agent-ac66cbfa88b79dce)
+
+running 7 tests
+test tests::parses_wg_dump_and_computes_deltas ... ok
+test tests::regression_agent_refuses_health_sync_when_wg_interface_down ... ok
+test tests::generates_agent_key_with_0600_and_derives_pubkey ... ok
+test tests::regression_expired_peer_removed_after_node_agent_restart ... ok
+test tests::regression_api_outage_and_recovery_enforces_local_expiry_and_recovers ... ok
+test tests::regression_node_agent_restart_during_usage_reporting_preserves_seq_and_delta ... ok
+test tests::signs_sync_request_matching_canonical_format ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+    Finished `release` profile [optimized] target(s) in 0.09s
+=== HELPER FMT, CLIPPY, TEST, RELEASE BUILD ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running unittests src/main.rs (apps/desktop/helper/target/debug/deps/encling_helper-a3707eaa179ab1e7)
+
+running 13 tests
+test tests::roundtrips_length_prefixed_frames ... ok
+test tests::rejects_postup_hook_in_config_json ... ok
+test tests::validates_clean_config_and_rejects_bad_endpoint ... ok
+test tests::regression_corrupt_helper_state_fails_closed_with_strict_killswitch ... ok
+test tests::regression_status_reports_real_wg_handshake_and_traffic_counters ... ok
+test tests::regression_missing_state_disconnect_clears_orphaned_killswitch ... ok
+test tests::regression_unauthorized_local_helper_request_rejected ... ok
+test tests::regression_windows_config_and_firewall_policy_restoration ... ok
+test tests::regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably ... ok
+test tests::regression_connect_stores_resolver_and_disconnect_clears_it ... ok
+test tests::regression_partial_network_config_failure_rolls_back_and_cleans_key ... ok
+test tests::regression_reachable_requires_fresh_handshake_and_probe ... ok
+test tests::regression_killswitch_nft_and_persistence_across_helper_restart ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `release` profile [optimized] target(s) in 1.08s
+=== TAURI FMT, CLIPPY, TEST, CHECK ===
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+     Running unittests src/main.rs (apps/desktop/src-tauri/target/debug/deps/encling_desktop-1a9c3ef9d115410b)
+
+running 1 test
+test windows_compile_guard::windows_sys_feature_win32_system_io_is_declared ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.46s
+=== INFRA CHECKS ===
+1. Checking shell script syntax...
+2. Checking nftables template rendering (dynamic interface substitution)...
+3. Checking systemd service hardening & boot ordering...
+4. Checking git-tracked files for leaked private keys or secrets...
+All static infra checks passed.
+=== HOST NETWORK INTEGRITY CHECK ===
+HOST_NETWORK_UNCHANGED=true
+=== SECRET & TOKEN SCAN ===
+NO_PRIVATE_KEYS_OR_TOKENS_FOUND=true

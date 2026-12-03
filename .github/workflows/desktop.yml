@@ -12,15 +12,25 @@ on:
 
 jobs:
   helper-test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The helper carries substantial cfg(windows) code (named-pipe server,
+        # netsh kill switch, tunnel service install). It must be compiled and
+        # tested on BOTH platforms or Windows-only regressions ship unnoticed.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: apps/desktop/helper
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt -- --check
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo build --release
+      - run: cargo build --release --locked
 
   desktop-build:
     strategy:
@@ -30,6 +40,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+      - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --locked

@@ -1,0 +1,59 @@
+=== BASELINE TESTS ===
+
+> encling-api@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/ashutoshsahoo/Downloads/Encling /encling/apps/api
+
+ ✓ test/core.test.ts (3 tests) 14ms
+ ✓ test/security.test.ts (3 tests) 43ms
+ ✓ test/infra.test.ts (3 tests) 41ms
+ ✓ test/remediation.test.ts (6 tests) 51ms
+
+ Test Files  4 passed (4)
+      Tests  15 passed (15)
+   Start at  00:43:39
+   Duration  628ms (transform 253ms, setup 0ms, collect 684ms, tests 149ms, environment 1ms, prepare 356ms)
+
+
+> encling-api@0.1.0 typecheck
+> tsc --noEmit
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/main.rs (apps/node-agent/target/debug/deps/encling_node_agent-36dd49145d429009)
+
+running 6 tests
+test tests::parses_wg_dump_and_computes_deltas ... ok
+test tests::generates_agent_key_with_0600_and_derives_pubkey ... ok
+test tests::regression_expired_peer_removed_after_node_agent_restart ... ok
+test tests::regression_api_outage_and_recovery_enforces_local_expiry_and_recovers ... ok
+test tests::regression_node_agent_restart_during_usage_reporting_preserves_seq_and_delta ... ok
+test tests::signs_sync_request_matching_canonical_format ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Compiling encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/main.rs (apps/desktop/helper/target/debug/deps/encling_helper-a3707eaa179ab1e7)
+
+running 11 tests
+test tests::regression_corrupt_helper_state_fails_closed_with_strict_killswitch ... ok
+test tests::regression_missing_state_disconnect_clears_orphaned_killswitch ... ok
+test tests::roundtrips_length_prefixed_frames ... ok
+test tests::regression_unauthorized_local_helper_request_rejected ... ok
+test tests::validates_clean_config_and_rejects_bad_endpoint ... ok
+test tests::rejects_postup_hook_in_config_json ... ok
+test tests::regression_status_reports_real_wg_handshake_and_traffic_counters ... ok
+test tests::regression_windows_config_and_firewall_policy_restoration ... ok
+test tests::regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably ... ok
+test tests::regression_partial_network_config_failure_rolls_back_and_cleans_key ... ok
+test tests::regression_killswitch_nft_and_persistence_across_helper_restart ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+1. Checking shell script syntax...
+2. Checking nftables template rendering (dynamic interface substitution)...
+3. Checking systemd service hardening & boot ordering...
+4. Checking git-tracked files for leaked private keys or secrets...
+All static infra checks passed.

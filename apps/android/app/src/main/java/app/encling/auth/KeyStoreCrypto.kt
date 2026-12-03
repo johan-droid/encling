@@ -18,7 +18,14 @@ class KeyStoreCrypto(context: Context) {
     private val prefs = context.getSharedPreferences("encling_secure", Context.MODE_PRIVATE)
     private val keyAlias = "encling_master_key"
 
-    private fun getOrCreateSecretKey(): SecretKey {
+    companion object {
+        // Process-wide lock: separate instances (MainActivity, EnclingBootReceiver) run in the
+        // same process and must not race key creation — the second generateKey() would overwrite
+        // the alias and permanently destroy data encrypted under the first key.
+        private val KEY_LOCK = Any()
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey = synchronized(KEY_LOCK) {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = ks.getKey(keyAlias, null) as? SecretKey
         if (existing != null) return existing
@@ -33,10 +40,10 @@ class KeyStoreCrypto(context: Context) {
             .setKeySize(256)
             .build()
         generator.init(spec)
-        return generator.generateKey()
+        generator.generateKey()
     }
 
-    fun putEncrypted(key: String, plaintext: String) {
+    fun putEncrypted(key: String, plaintext: String): Unit = synchronized(KEY_LOCK) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
         val iv = cipher.iv
@@ -46,7 +53,7 @@ class KeyStoreCrypto(context: Context) {
         prefs.edit().putString(key, packed).apply()
     }
 
-    fun getDecrypted(key: String): String? {
+    fun getDecrypted(key: String): String? = synchronized(KEY_LOCK) {
         val packed = prefs.getString(key, null) ?: return null
         val parts = packed.split(":", limit = 2)
         if (parts.size != 2) return null

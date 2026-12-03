@@ -14,9 +14,35 @@ class AuthManager(
 ) {
     private val redirectUri = "app.encling://auth/callback"
 
+    companion object {
+        private const val CUSTOM_SCHEME = "app.encling"
+        private const val CUSTOM_HOST = "auth"
+        private const val APP_LINK_HOST = "encling.app"
+
+        /**
+         * A callback URI must match one of the two registered intent-filter (scheme, host)
+         * pairs exactly. Matching host alone (the previous behavior) accepted spoofed
+         * schemes such as `evil://encling.app/auth/callback`.
+         */
+        fun isAuthCallback(scheme: String?, host: String?): Boolean =
+            (scheme == CUSTOM_SCHEME && host == CUSTOM_HOST) ||
+                (scheme == "https" && host == APP_LINK_HOST)
+    }
+
     fun isSignedIn(): Boolean = crypto.getDecrypted("refresh_token") != null
 
-    fun getAccessToken(): String? = crypto.getPlain("access_token")
+    /** Access tokens are credentials; store them encrypted like the refresh token. */
+    fun getAccessToken(): String? = crypto.getDecrypted("access_token")
+
+    /**
+     * One-time migration: move a legacy plaintext `access_token` from earlier app builds
+     * into the Keystore-encrypted store and delete the plaintext entry.
+     */
+    fun migratePlaintextAccessToken() {
+        val legacy = crypto.getPlain("access_token") ?: return
+        crypto.putEncrypted("access_token", legacy)
+        crypto.remove("access_token")
+    }
 
     fun getDeviceId(): String? = crypto.getPlain("device_id")
 
@@ -61,7 +87,7 @@ class AuthManager(
         crypto.remove("pending_pkce_verifier")
 
         return apiClient.exchangeCode(code, verifier).map { tokens ->
-            crypto.putPlain("access_token", tokens.accessToken)
+            crypto.putEncrypted("access_token", tokens.accessToken)
             crypto.putEncrypted("refresh_token", tokens.refreshToken)
         }
     }
@@ -70,7 +96,7 @@ class AuthManager(
         val refreshToken = crypto.getDecrypted("refresh_token")
             ?: return Result.failure(IllegalStateException("Signed out"))
         return apiClient.refreshToken(refreshToken, getDeviceId()).map { tokens ->
-            crypto.putPlain("access_token", tokens.accessToken)
+            crypto.putEncrypted("access_token", tokens.accessToken)
             crypto.putEncrypted("refresh_token", tokens.refreshToken)
             tokens.accessToken
         }.onFailure { err ->

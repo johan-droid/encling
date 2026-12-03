@@ -46,6 +46,11 @@ authRoutes.get("/:provider/start", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Provider not configured" } }, 400);
   }
 
+  // Hygiene: oauth_state rows embed the provider PKCE verifier, so drop the
+  // expired ones instead of letting them accumulate.
+  const now = Math.floor(Date.now() / 1000);
+  await c.env.DB.prepare("DELETE FROM oauth_state WHERE expires_at <= ?1").bind(now).run();
+
   const state = randomTokenBase64Url(24);
   const providerVerifier = randomTokenBase64Url(32);
   const providerChallenge = await sha256Base64Url(providerVerifier);
@@ -108,21 +113,34 @@ authRoutes.get("/:provider/callback", async (c) => {
       return c.json({ error: { code: "invite_required", message: "Valid invite code required" } }, 403);
     }
     const newUserId = `usr_${randomTokenBase64Url(12)}`;
-    const inviteRow = await c.env.DB.prepare(
-      "UPDATE invites SET used_by = ?1 WHERE code = ?2 AND used_by IS NULL AND expires_at > ?3 RETURNING code"
-    )
-      .bind(newUserId, stateRow.invite, now)
-      .first<{ code: string }>();
 
-    if (!inviteRow) {
+    // Consume the invite and create the user in ONE transaction: a failed or
+    // raced user insert (duplicate identity) rolls the invite consumption back
+    // instead of burning the invite code.
+    try {
+      const results = await c.env.DB.batch([
+        c.env.DB.prepare(
+          `INSERT INTO users (id, email, provider, provider_sub, status, created_at)
+           SELECT ?1, ?2, ?3, ?4, 'active', ?5
+           WHERE EXISTS (
+             SELECT 1 FROM invites WHERE code = ?6 AND used_by IS NULL AND expires_at > ?7
+           )`
+        ).bind(newUserId, identity.email, provider, identity.sub, now, stateRow.invite, now),
+        c.env.DB.prepare(
+          "UPDATE invites SET used_by = ?1 WHERE code = ?2 AND used_by IS NULL AND expires_at > ?3"
+        ).bind(newUserId, stateRow.invite, now),
+      ]);
+
+      const inserted = (results[0]?.meta?.changes ?? 0) > 0;
+      if (!inserted) {
+        return c.json({ error: { code: "invite_required", message: "Invalid or used invite code" } }, 403);
+      }
+    } catch {
+      // Duplicate (provider, provider_sub) from a concurrent callback, or
+      // another insert failure: transaction rolled back, invite preserved.
       return c.json({ error: { code: "invite_required", message: "Invalid or used invite code" } }, 403);
     }
 
-    await c.env.DB.prepare(
-      "INSERT INTO users (id, email, provider, provider_sub, status, created_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5)"
-    )
-      .bind(newUserId, identity.email, provider, identity.sub, now)
-      .run();
     user = { id: newUserId, status: "active" };
   } else if (user.status !== "active") {
     return c.json({ error: { code: "account_suspended", message: "Account is suspended" } }, 403);
@@ -142,6 +160,12 @@ authRoutes.get("/:provider/callback", async (c) => {
 });
 
 authRoutes.post("/token", async (c) => {
+  const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
+  if (!(await checkRateLimit(c.env.AUTH_RATE_LIMITER, `token:${ip}`))) {
+    c.header("Retry-After", "60");
+    return c.json({ error: { code: "rate_limited", message: "Too many token requests" } }, 429);
+  }
+
   const body: { code?: string; verifier?: string } = await c.req.json().catch(() => ({}));
   if (!body.code || !body.verifier) {
     return c.json({ error: { code: "bad_request", message: "code and verifier required" } }, 400);
@@ -158,6 +182,10 @@ authRoutes.post("/token", async (c) => {
   if (!row || !(await verifyPkce(body.verifier, row.app_challenge))) {
     return c.json({ error: { code: "bad_request", message: "Invalid code or verifier" } }, 400);
   }
+
+  // Hygiene: single-use codes are removed on exchange; expired-but-unexchanged
+  // codes are purged here.
+  await c.env.DB.prepare("DELETE FROM auth_codes WHERE expires_at <= ?1").bind(now).run();
 
   const user = await c.env.DB.prepare("SELECT status FROM users WHERE id = ?1")
     .bind(row.user_id)
@@ -186,6 +214,12 @@ authRoutes.post("/token", async (c) => {
 });
 
 authRoutes.post("/refresh", async (c) => {
+  const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
+  if (!(await checkRateLimit(c.env.AUTH_RATE_LIMITER, `refresh:${ip}`))) {
+    c.header("Retry-After", "60");
+    return c.json({ error: { code: "rate_limited", message: "Too many refresh requests" } }, 429);
+  }
+
   const body: { refreshToken?: string; deviceId?: string } = await c.req.json().catch(() => ({}));
   if (!body.refreshToken) {
     return c.json({ error: { code: "bad_request", message: "refreshToken required" } }, 400);

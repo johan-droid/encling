@@ -1,0 +1,22 @@
+# UR-02 reachable probe — live VM A (node) + VM B (client) — 2026-12-02T21:47:10Z
+## T1 connect
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 148}
+## T2 trigger handshake (ping 10.8.0.1)
+
+## T3 status — expect connected + reachable:true (Unbound TCP/53)
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 296}
+## T4 node: stop unbound
+## T4 status — expect connected (fresh handshake) + reachable:false
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 296}
+## T5 node: start unbound
+## T5 status — expect reachable:true
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 444}
+## T6 node: ip link set wg0 down (data-plane failure, handshake still fresh)
+## T6 status — expect connected w/ fresh handshake but reachable:false (handshake alone lies)
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 592}
+## T7 node: ip link set wg0 up
+## T7 status — expect reachable:true
+{"ok": true, "state": "connecting", "lastHandshake": 0, "rx": 0, "tx": 740}
+## T8 disconnect + state cleanup
+{"ok": true, "state": "disconnected"}
+{"killswitch":false,"active_endpoint":null,"active_tunnel_ip":null,"active_dns":null,"prior_win_policies":null}

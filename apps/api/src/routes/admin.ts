@@ -25,6 +25,48 @@ adminRoutes.use("*", async (c, next) => {
   await next();
 });
 
+adminRoutes.post("/users/:id/status", async (c) => {
+  const userId = c.req.param("id");
+  const body: { status?: string } = await c.req.json().catch(() => ({}));
+  const status = body.status;
+
+  if (status !== "active" && status !== "suspended") {
+    return c.json(
+      { error: { code: "bad_request", message: "status must be 'active' or 'suspended'" } },
+      400
+    );
+  }
+
+  const user = await c.env.DB.prepare("SELECT id, status FROM users WHERE id = ?1")
+    .bind(userId)
+    .first<{ id: string; status: string }>();
+
+  if (!user) {
+    return c.json({ error: { code: "bad_request", message: "User not found" } }, 404);
+  }
+
+  if (user.status !== status) {
+    const now = Math.floor(Date.now() / 1000);
+    const statements = [
+      c.env.DB.prepare("UPDATE users SET status = ?1 WHERE id = ?2").bind(status, userId),
+      // Audit entry contains only actor/action/target/transition — never tokens or keys.
+      c.env.DB.prepare(
+        "INSERT INTO audit_log (actor, action, target, detail, created_at) VALUES ('admin', 'user.status_change', ?1, ?2, ?3)"
+      ).bind(userId, JSON.stringify({ from: user.status, to: status }), now),
+    ];
+    if (status === "suspended") {
+      // Revoke all refresh tokens in the same transaction; existing access
+      // tokens are already rejected per-request by requireAuth's status check.
+      statements.push(
+        c.env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?1").bind(userId)
+      );
+    }
+    await c.env.DB.batch(statements);
+  }
+
+  return c.json({ id: userId, status });
+});
+
 adminRoutes.post("/nodes", async (c) => {
   const body: {
     id?: string;
@@ -114,10 +156,15 @@ adminRoutes.delete("/nodes/:id", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Node not found" } }, 404);
   }
 
-  await c.env.DB.prepare("DELETE FROM leases WHERE node_id = ?1").bind(nodeId).run();
-  await c.env.DB.prepare("DELETE FROM agent_nonces WHERE node_id = ?1").bind(nodeId).run();
-  await c.env.DB.prepare("DELETE FROM agent_usage_events WHERE node_id = ?1").bind(nodeId).run();
-  await c.env.DB.prepare("DELETE FROM nodes WHERE id = ?1").bind(nodeId).run();
+  // Delete all rows referencing the node (leases and agent_usage_events have
+  // FK constraints on nodes(id); agent_nonces is cleaned for hygiene) in one
+  // transaction so a partial failure cannot leave dangling children behind.
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM leases WHERE node_id = ?1").bind(nodeId),
+    c.env.DB.prepare("DELETE FROM agent_nonces WHERE node_id = ?1").bind(nodeId),
+    c.env.DB.prepare("DELETE FROM agent_usage_events WHERE node_id = ?1").bind(nodeId),
+    c.env.DB.prepare("DELETE FROM nodes WHERE id = ?1").bind(nodeId),
+  ]);
 
   return c.json({ id: nodeId, removed: true });
 });

@@ -124,7 +124,7 @@ if ! systemctl is-active --quiet wg-quick@wg0; then
 fi
 systemctl enable nftables && systemctl restart nftables
 systemctl enable unbound && systemctl restart unbound
-systemctl enable encling-agent.service && systemctl restart encling-agent.service
+systemctl reenable encling-agent.service && systemctl restart encling-agent.service
 
 "${SCRIPT_DIR}/verify-node.sh"
 echo "Provisioning complete. Enroll this node using infra/enroll-node.sh (never commit /etc/encling/agent.key or /etc/wireguard/server.key)."

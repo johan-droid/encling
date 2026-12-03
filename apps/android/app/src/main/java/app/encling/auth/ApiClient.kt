@@ -18,7 +18,20 @@ data class SessionConfig(
     val allowedIps: List<String>,
     val keepalive: Int,
     val expiresAt: String
-)
+) {
+    companion object {
+        /**
+         * The API returns `dns` as an array; every server (IPv4 and IPv6) must be kept.
+         * WireGuard's `DNS =` directive accepts a comma-separated list, which the
+         * wireguard-android backend applies to the VpnService resolver.
+         */
+        fun formatDnsServers(servers: List<String>): String =
+            servers.map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(", ")
+    }
+}
 
 class ApiException(val httpStatus: Int, val code: String, override val message: String) : Exception(message)
 
@@ -94,9 +107,11 @@ class ApiClient(private val baseUrl: String = "https://api.encling.app") {
         }, accessToken) { obj ->
             val peer = obj.getJSONObject("peer")
             val allowed = peer.getJSONArray("allowedIps")
+            val dnsArr = obj.getJSONArray("dns")
             SessionConfig(
                 address = obj.getJSONArray("address").getString(0),
-                dns = obj.getJSONArray("dns").getString(0),
+                // Keep every DNS server from the array (IPv4 + IPv6), not only the first.
+                dns = SessionConfig.formatDnsServers(List(dnsArr.length()) { dnsArr.getString(it) }),
                 peerPublicKey = peer.getString("publicKey"),
                 endpoint = peer.getString("endpoint"),
                 allowedIps = List(allowed.length()) { idx -> allowed.getString(idx) },

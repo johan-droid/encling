@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
         auth = AuthManager(this, crypto)
         api = ApiClient()
         tunnel = EnclingTunnel(applicationContext, crypto)
+        auth.migratePlaintextAccessToken()
         tunnel.setInitialState(auth.isSignedIn())
 
         lifecycleScope.launch {
@@ -131,6 +132,13 @@ class MainActivity : ComponentActivity() {
                     onSignOut = {
                         lifecycleScope.launch {
                             tunnel.disconnect()
+                            // Best-effort server-side device removal so the device record is
+                            // not orphaned when signOut() destroys the local device key.
+                            val devId = auth.getDeviceId()
+                            val token = auth.getAccessToken()
+                            if (devId != null && token != null) {
+                                runCatching { api.deleteDevice(token, devId) }
+                            }
                             auth.signOut()
                             tunnel.setInitialState(false)
                         }
@@ -147,7 +155,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleOAuthIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "app.encling" || data.host == "encling.app") {
+        // Match the exact registered (scheme, host) pairs; matching host alone accepted
+        // spoofed callbacks such as evil://encling.app/auth/callback.
+        if (AuthManager.isAuthCallback(data.scheme, data.host)) {
             lifecycleScope.launch {
                 auth.handleCallback(data, api)
                     .onSuccess { tunnel.setInitialState(true) }
@@ -159,7 +169,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun <T> withAccessToken(block: suspend (String) -> Result<T>): Result<T> {
-        val token = auth.getAccessToken() ?: return Result.failure(IllegalStateException("No access token"))
+        val token = auth.getAccessToken() ?: run {
+            // Access token missing (cleared store or legacy install): try one refresh
+            // instead of failing every API call until the user re-signs-in.
+            auth.refreshSession(api).getOrElse { err ->
+                if (err is ApiException && (err.code == "invalid_refresh" || err.code == "account_suspended")) {
+                    tunnel.setInitialState(false)
+                }
+                return Result.failure(err)
+            }
+        }
         val first = block(token)
         val err = first.exceptionOrNull()
         if (err is ApiException && err.code == "token_expired") {
@@ -179,9 +198,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun connectToNode(node: NodeInfo, onDeviceRegistered: (String) -> Unit) {
+        // Resolve the device key BEFORE reading device_id: if the stored key was lost or
+        // corrupted, getOrCreateKeyPair() regenerates it and clears the stale device_id, so
+        // the registered public key always matches the key that signs the tunnel.
+        val keyPair = tunnel.getOrCreateKeyPair()
         var devId = auth.getDeviceId()?.takeIf { it.isNotBlank() }
         if (devId == null) {
-            val pubKey = tunnel.getOrCreateKeyPair().publicKey.toBase64()
+            val pubKey = keyPair.publicKey.toBase64()
             val regResult = withAccessToken { token -> api.registerDevice(token, pubKey) }
             devId = regResult.getOrElse { err ->
                 val code = (err as? ApiException)?.code

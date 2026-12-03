@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -77,8 +78,28 @@ struct HelperReply {
     rx: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tx: Option<u64>,
+    /// Separate data-plane reachability signal: a fresh handshake alone does not prove
+    /// that application traffic can traverse the tunnel. Some(true) after a successful
+    /// probe of the tunnel peer address; Some(false) when the probe fails; None when
+    /// no probe was possible (stale handshake, unknown tunnel IP, or probe unavailable).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reachable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+impl HelperReply {
+    fn basic(ok: bool, state: &str) -> Self {
+        Self {
+            ok,
+            state: state.to_string(),
+            last_handshake: None,
+            rx: None,
+            tx: None,
+            reachable: None,
+            error: None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq, Eq)]
@@ -94,6 +115,8 @@ struct PersistedHelperState {
     active_endpoint: Option<String>,
     active_tunnel_ip: Option<String>,
     #[serde(default)]
+    active_dns: Option<String>,
+    #[serde(default)]
     prior_win_policies: Option<WindowsFirewallPolicies>,
 }
 
@@ -102,6 +125,7 @@ struct HelperState {
     killswitch: bool,
     active_endpoint: Option<String>,
     active_tunnel_ip: Option<String>,
+    active_dns: Option<String>,
     prior_win_policies: Option<WindowsFirewallPolicies>,
     auth_token: String,
     state_path: PathBuf,
@@ -116,6 +140,7 @@ impl HelperState {
             killswitch: false,
             active_endpoint: None,
             active_tunnel_ip: None,
+            active_dns: None,
             prior_win_policies: None,
             auth_token,
             state_path,
@@ -131,6 +156,7 @@ impl HelperState {
             killswitch: self.killswitch,
             active_endpoint: self.active_endpoint.clone(),
             active_tunnel_ip: self.active_tunnel_ip.clone(),
+            active_dns: self.active_dns.clone(),
             prior_win_policies: self.prior_win_policies.clone(),
         };
         if let Some(parent) = self.state_path.parent() {
@@ -216,7 +242,12 @@ struct TempSecretFile {
 }
 
 impl TempSecretFile {
-    fn create_in(dir: &Path, filename_prefix: &str, ext: &str, content: &str) -> Result<Self, String> {
+    fn create_in(
+        dir: &Path,
+        filename_prefix: &str,
+        ext: &str,
+        content: &str,
+    ) -> Result<Self, String> {
         let pid = std::process::id();
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -289,7 +320,9 @@ fn validate_cidr(cidr: &str) -> Result<(), String> {
     let (ip_str, prefix_str) = cidr
         .split_once('/')
         .ok_or_else(|| format!("invalid CIDR: {cidr}"))?;
-    let ip: IpAddr = ip_str.parse().map_err(|_| format!("invalid IP: {ip_str}"))?;
+    let ip: IpAddr = ip_str
+        .parse()
+        .map_err(|_| format!("invalid IP: {ip_str}"))?;
     let prefix: u8 = prefix_str
         .parse()
         .map_err(|_| format!("invalid prefix: {prefix_str}"))?;
@@ -379,21 +412,58 @@ fn parse_wg_status_dump(dump: &str, now_unix: u64) -> Option<WgStatusSnapshot> {
     None
 }
 
+const RESOLVER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Real data-plane probe: TCP connect to the tunnel resolver on port 53. The node
+/// runs Unbound on TCP/UDP 53 inside the tunnel, so a successful connect proves
+/// end-to-end reachability independent of WireGuard handshake timestamps. Returns
+/// None only when no probe target is known.
+fn probe_tunnel_resolver(target: Option<IpAddr>) -> Option<bool> {
+    let addr = SocketAddr::new(target?, 53);
+    match TcpStream::connect_timeout(&addr, RESOLVER_PROBE_TIMEOUT) {
+        Ok(_) => Some(true),
+        Err(_) => Some(false),
+    }
+}
+
+/// A fresh handshake alone does not prove that application traffic can traverse the
+/// tunnel. `reachable` is Some only when the handshake is fresh AND a probe was
+/// attempted; it never upgrades a stale handshake into a healthy report.
+fn compute_reachable(handshake_connected: bool, probe: Option<bool>) -> Option<bool> {
+    if handshake_connected {
+        probe
+    } else {
+        None
+    }
+}
+
 fn cleanup_linux_networking(runner: &dyn NetRunner) {
     let _ = runner.run("resolvectl", &["revert", WG_IFACE], None);
     let _ = runner.run(
         "ip",
-        &["-4", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
+        &[
+            "-4", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
+        ],
         None,
     );
     let _ = runner.run(
         "ip",
-        &["-4", "rule", "del", "table", "main", "suppress_prefixlength", "0"],
+        &[
+            "-4",
+            "rule",
+            "del",
+            "table",
+            "main",
+            "suppress_prefixlength",
+            "0",
+        ],
         None,
     );
     let _ = runner.run(
         "ip",
-        &["-6", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
+        &[
+            "-6", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
+        ],
         None,
     );
     let _ = runner.run("ip", &["-4", "route", "flush", "table", WG_TABLE], None);
@@ -407,7 +477,12 @@ fn apply_connect_linux(
     cfg: &TunnelConfig,
     state: &mut HelperState,
 ) -> Result<(), String> {
-    let key_file = TempSecretFile::create_in(key_dir, "encling-wg", "key", &format!("{}\n", cfg.private_key))?;
+    let key_file = TempSecretFile::create_in(
+        key_dir,
+        "encling-wg",
+        "key",
+        &format!("{}\n", cfg.private_key),
+    )?;
     let key_path = key_file.path_str()?;
 
     cleanup_linux_networking(runner);
@@ -418,7 +493,11 @@ fn apply_connect_linux(
     }
 
     let setup_res = (|| -> Result<(), String> {
-        runner.run("ip", &["link", "add", "dev", WG_IFACE, "type", "wireguard"], None)?;
+        runner.run(
+            "ip",
+            &["link", "add", "dev", WG_IFACE, "type", "wireguard"],
+            None,
+        )?;
 
         let allowed = cfg.allowed_ips.join(",");
         let keepalive = cfg.keepalive.to_string();
@@ -443,34 +522,60 @@ fn apply_connect_linux(
             None,
         )?;
 
-        runner.run("ip", &["-4", "address", "add", &cfg.address, "dev", WG_IFACE], None)?;
+        runner.run(
+            "ip",
+            &["-4", "address", "add", &cfg.address, "dev", WG_IFACE],
+            None,
+        )?;
         runner.run("ip", &["link", "set", "up", "dev", WG_IFACE], None)?;
 
         // Policy routing: send all IPv4 traffic through table 51820 except marked WireGuard packets,
         // and blackhole IPv6 so IPv6 never leaks over the physical interface.
         runner.run(
             "ip",
-            &["-4", "route", "replace", "default", "dev", WG_IFACE, "table", WG_TABLE],
+            &[
+                "-4", "route", "replace", "default", "dev", WG_IFACE, "table", WG_TABLE,
+            ],
             None,
         )?;
         runner.run(
             "ip",
-            &["-4", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
+            &[
+                "-4", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
+            ],
             None,
         )?;
         runner.run(
             "ip",
-            &["-4", "rule", "add", "table", "main", "suppress_prefixlength", "0"],
+            &[
+                "-4",
+                "rule",
+                "add",
+                "table",
+                "main",
+                "suppress_prefixlength",
+                "0",
+            ],
             None,
         )?;
         runner.run(
             "ip",
-            &["-6", "route", "replace", "blackhole", "default", "table", WG_TABLE],
+            &[
+                "-6",
+                "route",
+                "replace",
+                "blackhole",
+                "default",
+                "table",
+                WG_TABLE,
+            ],
             None,
         )?;
         runner.run(
             "ip",
-            &["-6", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
+            &[
+                "-6", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
+            ],
             None,
         )?;
 
@@ -491,6 +596,7 @@ fn apply_connect_linux(
         state.connected = false;
         state.active_endpoint = None;
         state.active_tunnel_ip = None;
+        state.active_dns = None;
         state.persist();
         return Err(err);
     }
@@ -498,6 +604,7 @@ fn apply_connect_linux(
     state.connected = true;
     state.active_endpoint = Some(cfg.endpoint.clone());
     state.active_tunnel_ip = Some(cfg.address.split('/').next().unwrap_or("").to_string());
+    state.active_dns = Some(cfg.dns.clone());
     state.persist();
     Ok(())
 }
@@ -540,7 +647,11 @@ fn apply_connect_windows(
     let conf_file = TempSecretFile::create_in(key_dir, WG_IFACE, "conf", &conf_text)?;
     let conf_path = conf_file.path_str()?;
 
-    let _ = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
+    let _ = runner.run(
+        "wireguard.exe",
+        &["/uninstalltunnelservice", WG_IFACE],
+        None,
+    );
     let tunnel_ip = cfg.address.split('/').next().unwrap_or("").to_string();
 
     if state.killswitch {
@@ -583,13 +694,18 @@ fn apply_connect_windows(
     drop(conf_file);
 
     if let Err(err) = setup_res {
-        let _ = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
+        let _ = runner.run(
+            "wireguard.exe",
+            &["/uninstalltunnelservice", WG_IFACE],
+            None,
+        );
         if state.killswitch {
             let _ = apply_killswitch_rules_windows(runner, None, None, state);
         }
         state.connected = false;
         state.active_endpoint = None;
         state.active_tunnel_ip = None;
+        state.active_dns = None;
         state.persist();
         return Err(err);
     }
@@ -597,6 +713,7 @@ fn apply_connect_windows(
     state.connected = true;
     state.active_endpoint = Some(cfg.endpoint.clone());
     state.active_tunnel_ip = Some(tunnel_ip);
+    state.active_dns = Some(cfg.dns.clone());
     state.persist();
     Ok(())
 }
@@ -622,7 +739,11 @@ fn apply_connect(
 fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let wg_res = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
+        let wg_res = runner.run(
+            "wireguard.exe",
+            &["/uninstalltunnelservice", WG_IFACE],
+            None,
+        );
         let ks_res = if state.killswitch {
             remove_killswitch_rules_windows(runner, state)
         } else {
@@ -632,6 +753,7 @@ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(
         state.killswitch = false;
         state.active_endpoint = None;
         state.active_tunnel_ip = None;
+        state.active_dns = None;
         state.persist();
         wg_res?;
         return ks_res;
@@ -647,12 +769,16 @@ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(
         state.killswitch = false;
         state.active_endpoint = None;
         state.active_tunnel_ip = None;
+        state.active_dns = None;
         state.persist();
         ks_res
     }
 }
 
-fn apply_killswitch_rules_linux(runner: &dyn NetRunner, endpoint: Option<&str>) -> Result<(), String> {
+fn apply_killswitch_rules_linux(
+    runner: &dyn NetRunner,
+    endpoint: Option<&str>,
+) -> Result<(), String> {
     let ep_rule = if let Some(ep_str) = endpoint {
         let (ep_ip, ep_port) = validate_endpoint(ep_str)?;
         match ep_ip {
@@ -731,17 +857,35 @@ fn apply_killswitch_rules_windows(
 
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowLoopback"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowLoopback",
+        ],
         None,
     );
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowEndpoint"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowEndpoint",
+        ],
         None,
     );
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowTunnel"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowTunnel",
+        ],
         None,
     );
 
@@ -817,37 +961,76 @@ fn apply_killswitch_rules_windows(
 }
 
 #[allow(dead_code)]
-fn remove_killswitch_rules_windows(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
+fn remove_killswitch_rules_windows(
+    runner: &dyn NetRunner,
+    state: &mut HelperState,
+) -> Result<(), String> {
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowLoopback"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowLoopback",
+        ],
         None,
     );
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowEndpoint"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowEndpoint",
+        ],
         None,
     );
     let _ = runner.run(
         "netsh",
-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowTunnel"],
+        &[
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            "name=EnclingKillSwitch_AllowTunnel",
+        ],
         None,
     );
 
     if let Some(prior) = state.prior_win_policies.take() {
         runner.run(
             "netsh",
-            &["advfirewall", "set", "domainprofile", "firewallpolicy", &prior.domain],
+            &[
+                "advfirewall",
+                "set",
+                "domainprofile",
+                "firewallpolicy",
+                &prior.domain,
+            ],
             None,
         )?;
         runner.run(
             "netsh",
-            &["advfirewall", "set", "privateprofile", "firewallpolicy", &prior.private_profile],
+            &[
+                "advfirewall",
+                "set",
+                "privateprofile",
+                "firewallpolicy",
+                &prior.private_profile,
+            ],
             None,
         )?;
         runner.run(
             "netsh",
-            &["advfirewall", "set", "publicprofile", "firewallpolicy", &prior.public_profile],
+            &[
+                "advfirewall",
+                "set",
+                "publicprofile",
+                "firewallpolicy",
+                &prior.public_profile,
+            ],
             None,
         )
     } else {
@@ -865,11 +1048,22 @@ fn remove_killswitch_rules_windows(runner: &dyn NetRunner, state: &mut HelperSta
     }
 }
 
-fn query_real_status(runner: &dyn NetRunner, state: &mut HelperState) -> HelperReply {
+type ReachabilityProbe<'a> = &'a dyn Fn(Option<IpAddr>) -> Option<bool>;
+
+fn query_real_status(
+    runner: &dyn NetRunner,
+    state: &mut HelperState,
+    prober: ReachabilityProbe,
+) -> HelperReply {
     #[cfg(target_os = "windows")]
     let wg_bin = "wg.exe";
     #[cfg(not(target_os = "windows"))]
     let wg_bin = "wg";
+
+    let probe_target: Option<IpAddr> = state
+        .active_dns
+        .as_deref()
+        .and_then(|d| d.parse::<IpAddr>().ok());
 
     match runner.output(wg_bin, &["show", WG_IFACE, "dump"]) {
         Ok(dump) => match parse_wg_status_dump(&dump, unix_now_secs()) {
@@ -885,31 +1079,18 @@ fn query_real_status(runner: &dyn NetRunner, state: &mut HelperState) -> HelperR
                     last_handshake: Some(snap.last_handshake),
                     rx: Some(snap.rx),
                     tx: Some(snap.tx),
+                    reachable: compute_reachable(snap.connected, prober(probe_target)),
                     error: None,
                 }
             }
             None => {
                 state.connected = false;
-                HelperReply {
-                    ok: true,
-                    state: "disconnected".to_string(),
-                    last_handshake: None,
-                    rx: None,
-                    tx: None,
-                    error: None,
-                }
+                HelperReply::basic(true, "disconnected")
             }
         },
         Err(_) => {
             state.connected = false;
-            HelperReply {
-                ok: true,
-                state: "disconnected".to_string(),
-                last_handshake: None,
-                rx: None,
-                tx: None,
-                error: None,
-            }
+            HelperReply::basic(true, "disconnected")
         }
     }
 }
@@ -920,49 +1101,32 @@ fn handle_authenticated_request(
     req: HelperRequest,
     state: &mut HelperState,
     peer_authorized: bool,
+    prober: ReachabilityProbe,
 ) -> HelperReply {
     if !peer_authorized || !constant_time_eq(req.token.as_bytes(), state.auth_token.as_bytes()) {
-        return HelperReply {
-            ok: false,
-            state: "unauthorized".to_string(),
-            last_handshake: None,
-            rx: None,
-            tx: None,
-            error: Some("unauthorized helper request".to_string()),
-        };
+        let mut reply = HelperReply::basic(false, "unauthorized");
+        reply.error = Some("unauthorized helper request".to_string());
+        return reply;
     }
 
     match req.command {
         HelperCommand::Connect { config } => match apply_connect(runner, key_dir, &config, state) {
-            Ok(()) => query_real_status(runner, state),
-            Err(err) => HelperReply {
-                ok: false,
-                state: "error".to_string(),
-                last_handshake: None,
-                rx: None,
-                tx: None,
-                error: Some(err),
-            },
+            Ok(()) => query_real_status(runner, state, prober),
+            Err(err) => {
+                let mut reply = HelperReply::basic(false, "error");
+                reply.error = Some(err);
+                reply
+            }
         },
         HelperCommand::Disconnect => match apply_disconnect(runner, state) {
-            Ok(()) => HelperReply {
-                ok: true,
-                state: "disconnected".to_string(),
-                last_handshake: None,
-                rx: None,
-                tx: None,
-                error: None,
-            },
-            Err(err) => HelperReply {
-                ok: false,
-                state: "error".to_string(),
-                last_handshake: None,
-                rx: None,
-                tx: None,
-                error: Some(err),
-            },
+            Ok(()) => HelperReply::basic(true, "disconnected"),
+            Err(err) => {
+                let mut reply = HelperReply::basic(false, "error");
+                reply.error = Some(err);
+                reply
+            }
         },
-        HelperCommand::Status => query_real_status(runner, state),
+        HelperCommand::Status => query_real_status(runner, state, prober),
         HelperCommand::SetKillswitch { on } => {
             #[cfg(target_os = "windows")]
             let res = if on {
@@ -983,33 +1147,27 @@ fn handle_authenticated_request(
                 Ok(()) => {
                     state.killswitch = on;
                     state.persist();
-                    HelperReply {
-                        ok: true,
-                        state: if state.connected {
+                    HelperReply::basic(
+                        true,
+                        if state.connected {
                             "connected"
                         } else {
                             "disconnected"
-                        }
-                        .to_string(),
-                        last_handshake: None,
-                        rx: None,
-                        tx: None,
-                        error: None,
-                    }
+                        },
+                    )
                 }
-                Err(err) => HelperReply {
-                    ok: false,
-                    state: if state.connected {
-                        "connected"
-                    } else {
-                        "disconnected"
-                    }
-                    .to_string(),
-                    last_handshake: None,
-                    rx: None,
-                    tx: None,
-                    error: Some(err),
-                },
+                Err(err) => {
+                    let mut reply = HelperReply::basic(
+                        false,
+                        if state.connected {
+                            "connected"
+                        } else {
+                            "disconnected"
+                        },
+                    );
+                    reply.error = Some(err);
+                    reply
+                }
             }
         }
     }
@@ -1032,6 +1190,7 @@ fn recover_persisted_state(runner: &dyn NetRunner, state: &mut HelperState) -> R
             state.killswitch = persisted.killswitch;
             state.active_endpoint = persisted.active_endpoint;
             state.active_tunnel_ip = persisted.active_tunnel_ip;
+            state.active_dns = persisted.active_dns;
             state.prior_win_policies = persisted.prior_win_policies;
             if state.killswitch {
                 #[cfg(target_os = "windows")]
@@ -1169,15 +1328,19 @@ fn handle_client(
         Err(_) => return,
     };
     let reply = match serde_json::from_slice::<HelperRequest>(&frame) {
-        Ok(req) => handle_authenticated_request(runner, key_dir, req, state, peer_ok),
-        Err(err) => HelperReply {
-            ok: false,
-            state: "error".to_string(),
-            last_handshake: None,
-            rx: None,
-            tx: None,
-            error: Some(format!("invalid command: {err}")),
-        },
+        Ok(req) => handle_authenticated_request(
+            runner,
+            key_dir,
+            req,
+            state,
+            peer_ok,
+            &probe_tunnel_resolver,
+        ),
+        Err(err) => {
+            let mut reply = HelperReply::basic(false, "error");
+            reply.error = Some(format!("invalid command: {err}"));
+            reply
+        }
     };
     if let Ok(bytes) = serde_json::to_vec(&reply) {
         let _ = write_frame(&mut stream, &bytes);
@@ -1187,10 +1350,12 @@ fn handle_client(
 #[cfg(windows)]
 fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut HelperState) {
     use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+    };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -1246,10 +1411,9 @@ fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut H
         if connected {
             let mut len_buf = [0u8; 4];
             let mut read = 0u32;
-            let got_len = unsafe {
-                ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut())
-            } != 0
-                && read == 4;
+            let got_len =
+                unsafe { ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut()) } != 0
+                    && read == 4;
             if got_len {
                 let len = u32::from_be_bytes(len_buf) as usize;
                 if len > 0 && len <= MAX_FRAME_BYTES {
@@ -1273,15 +1437,19 @@ fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut H
                     }
                     if offset == len {
                         let reply = match serde_json::from_slice::<HelperRequest>(&payload) {
-                            Ok(req) => handle_authenticated_request(runner, key_dir, req, state, true),
-                            Err(err) => HelperReply {
-                                ok: false,
-                                state: "error".to_string(),
-                                last_handshake: None,
-                                rx: None,
-                                tx: None,
-                                error: Some(format!("invalid command: {err}")),
-                            },
+                            Ok(req) => handle_authenticated_request(
+                                runner,
+                                key_dir,
+                                req,
+                                state,
+                                true,
+                                &probe_tunnel_resolver,
+                            ),
+                            Err(err) => {
+                                let mut reply = HelperReply::basic(false, "error");
+                                reply.error = Some(format!("invalid command: {err}"));
+                                reply
+                            }
                         };
                         if let Ok(bytes) = serde_json::to_vec(&reply) {
                             if let Ok(rlen) = u32::try_from(bytes.len()) {
@@ -1290,7 +1458,13 @@ fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut H
                                 out.extend_from_slice(&bytes);
                                 let mut written = 0u32;
                                 unsafe {
-                                    WriteFile(handle, out.as_ptr(), out.len() as u32, &mut written, null_mut());
+                                    WriteFile(
+                                        handle,
+                                        out.as_ptr(),
+                                        out.len() as u32,
+                                        &mut written,
+                                        null_mut(),
+                                    );
                                     FlushFileBuffers(handle);
                                 }
                             }
@@ -1329,10 +1503,8 @@ fn main() {
         fs::set_permissions(SOCKET_PATH, fs::Permissions::from_mode(0o660))
             .expect("failed to restrict socket permissions");
         let key_dir = Path::new("/run");
-        for stream in listener.incoming() {
-            if let Ok(stream) = stream {
-                handle_client(stream, &runner, key_dir, &mut state);
-            }
+        for stream in listener.incoming().flatten() {
+            handle_client(stream, &runner, key_dir, &mut state);
         }
     }
 
@@ -1404,6 +1576,10 @@ mod tests {
         }
     }
 
+    fn no_probe(_target: Option<IpAddr>) -> Option<bool> {
+        None
+    }
+
     fn temp_dir_for_test(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("encling_helper_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1453,7 +1629,8 @@ mod tests {
     fn regression_unauthorized_local_helper_request_rejected() {
         let dir = temp_dir_for_test("unauth");
         let runner = FakeNetRunner::new(None);
-        let mut state = HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
+        let mut state =
+            HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
 
         let bad_token_req = HelperRequest {
             token: "wrong-token".to_string(),
@@ -1461,7 +1638,8 @@ mod tests {
                 config: sample_config(),
             },
         };
-        let reply1 = handle_authenticated_request(&runner, &dir, bad_token_req, &mut state, true);
+        let reply1 =
+            handle_authenticated_request(&runner, &dir, bad_token_req, &mut state, true, &no_probe);
         assert!(!reply1.ok);
         assert_eq!(reply1.state, "unauthorized");
         assert!(runner.calls.borrow().is_empty());
@@ -1470,7 +1648,8 @@ mod tests {
             token: "expected-secret-token".to_string(),
             command: HelperCommand::Status,
         };
-        let reply2 = handle_authenticated_request(&runner, &dir, bad_uid_req, &mut state, false);
+        let reply2 =
+            handle_authenticated_request(&runner, &dir, bad_uid_req, &mut state, false, &no_probe);
         assert!(!reply2.ok);
         assert_eq!(reply2.state, "unauthorized");
         let _ = fs::remove_dir_all(&dir);
@@ -1480,7 +1659,8 @@ mod tests {
     fn regression_partial_network_config_failure_rolls_back_and_cleans_key() {
         let dir = temp_dir_for_test("rollback");
         let runner = FakeNetRunner::new(Some("resolvectl dns"));
-        let mut state = HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
+        let mut state =
+            HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
 
         let req = HelperRequest {
             token: "expected-secret-token".to_string(),
@@ -1488,14 +1668,18 @@ mod tests {
                 config: sample_config(),
             },
         };
-        let reply = handle_authenticated_request(&runner, &dir, req, &mut state, true);
+        let reply = handle_authenticated_request(&runner, &dir, req, &mut state, true, &no_probe);
         assert!(!reply.ok);
         assert_eq!(reply.state, "error");
         assert!(!state.connected);
 
         let calls = runner.calls.borrow();
-        assert!(calls.iter().any(|(c, _)| c == "ip -4 route replace default dev encling0 table 51820"));
-        assert!(calls.iter().any(|(c, _)| c == "ip -6 route replace blackhole default table 51820"));
+        assert!(calls
+            .iter()
+            .any(|(c, _)| c == "ip -4 route replace default dev encling0 table 51820"));
+        assert!(calls
+            .iter()
+            .any(|(c, _)| c == "ip -6 route replace blackhole default table 51820"));
         // Verify full rollback executed after resolvectl failure.
         assert_eq!(calls.last().unwrap().0, "ip link del encling0");
         assert!(calls.iter().any(|(c, _)| c == "resolvectl revert encling0"));
@@ -1506,6 +1690,130 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".key"))
             .collect();
         assert!(leftover.is_empty(), "temp key file was not cleaned up");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regression_reachable_requires_fresh_handshake_and_probe() {
+        // Pure composition semantics.
+        assert_eq!(compute_reachable(true, Some(true)), Some(true));
+        assert_eq!(compute_reachable(true, Some(false)), Some(false));
+        // A stale handshake must never be upgraded into a healthy report,
+        // regardless of probe outcome.
+        assert_eq!(compute_reachable(false, Some(true)), None);
+        assert_eq!(compute_reachable(false, None), None);
+
+        // Status composition through the real handler: fresh handshake + failing
+        // probe must surface reachable=Some(false) while still reporting connected.
+        let dir = temp_dir_for_test("reachable");
+        let runner = FakeNetRunner::new(None);
+        let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
+
+        let connect = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Connect {
+                    config: sample_config(),
+                },
+            },
+            &mut state,
+            true,
+            &no_probe,
+        );
+        assert!(connect.ok);
+
+        let probe_target = std::cell::Cell::new(None::<IpAddr>);
+        let failing_probe = |target: Option<IpAddr>| -> Option<bool> {
+            probe_target.set(target);
+            Some(false)
+        };
+        let reply = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Status,
+            },
+            &mut state,
+            true,
+            &failing_probe,
+        );
+        assert_eq!(reply.state, "connected");
+        assert_eq!(reply.reachable, Some(false));
+        // Probe must target the resolver recorded at connect time.
+        assert_eq!(
+            probe_target.get(),
+            Some("10.8.0.1".parse::<IpAddr>().unwrap())
+        );
+
+        // Stale handshake: reachable must be None even with a passing probe.
+        let stale_ts = unix_now_secs().saturating_sub(MAX_HANDSHAKE_AGE_SECS + 60);
+        *runner.dump_output.borrow_mut() = Ok(format!(
+            "priv\tpub\t51820\tfwmark\npeerPub\t(none)\t198.51.100.10:51820\t0.0.0.0/0\t{stale_ts}\t12345\t67890\t25\n"
+        ));
+        let passing_probe = |_: Option<IpAddr>| -> Option<bool> { Some(true) };
+        let stale = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Status,
+            },
+            &mut state,
+            true,
+            &passing_probe,
+        );
+        assert_eq!(stale.state, "connecting");
+        assert_eq!(stale.reachable, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regression_connect_stores_resolver_and_disconnect_clears_it() {
+        let dir = temp_dir_for_test("resolver-state");
+        let runner = FakeNetRunner::new(None);
+        let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
+
+        let connect = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Connect {
+                    config: sample_config(),
+                },
+            },
+            &mut state,
+            true,
+            &no_probe,
+        );
+        assert!(connect.ok);
+        assert_eq!(state.active_dns.as_deref(), Some("10.8.0.1"));
+
+        // Persisted state must include the resolver for post-restart probing.
+        let raw = fs::read_to_string(dir.join("state.json")).unwrap();
+        assert!(raw.contains("active_dns"));
+
+        let disconnect = handle_authenticated_request(
+            &runner,
+            &dir,
+            HelperRequest {
+                token: "tok".to_string(),
+                command: HelperCommand::Disconnect,
+            },
+            &mut state,
+            true,
+            &no_probe,
+        );
+        assert!(disconnect.ok);
+        assert_eq!(state.active_dns, None);
+        let raw = fs::read_to_string(dir.join("state.json")).unwrap();
+        assert!(
+            !raw.contains("\"10.8.0.1\""),
+            "resolver leaked into persisted state after disconnect"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1524,6 +1832,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(reply.ok);
         assert_eq!(reply.state, "connected");
@@ -1545,6 +1854,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert_eq!(stale.state, "connecting");
         assert_eq!(stale.last_handshake, Some(stale_ts));
@@ -1563,6 +1873,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert_eq!(connecting.state, "connecting");
         assert_eq!(connecting.last_handshake, Some(0));
@@ -1588,6 +1899,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(r1.ok);
 
@@ -1600,6 +1912,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(r2.ok);
         let nft_stdin = runner
@@ -1620,7 +1933,11 @@ mod tests {
         let mut recovered = HelperState::new("tok".to_string(), state_path);
         recover_persisted_state(&runner_restart, &mut recovered).unwrap();
         assert!(recovered.killswitch);
-        assert!(runner_restart.calls.borrow().iter().any(|(c, _)| c == "nft -f -"));
+        assert!(runner_restart
+            .calls
+            .borrow()
+            .iter()
+            .any(|(c, _)| c == "nft -f -"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1670,6 +1987,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(ks.ok);
         assert!(state.killswitch);
@@ -1686,6 +2004,7 @@ mod tests {
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(conn.ok);
         let calls = runner.calls.borrow();
@@ -1694,7 +2013,10 @@ mod tests {
             .iter()
             .position(|(c, _)| c == "ip link add dev encling0 type wireguard")
             .unwrap();
-        assert!(nft_pos < link_pos, "kill switch must update before tunnel interface comes up");
+        assert!(
+            nft_pos < link_pos,
+            "kill switch must update before tunnel interface comes up"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1719,18 +2041,34 @@ Firewall Policy                        BlockInbound,AllowOutbound\n"
             .to_string());
 
         let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
-        apply_killswitch_rules_windows(&runner, Some("198.51.100.10:51820"), Some("10.8.0.2"), &mut state).unwrap();
+        apply_killswitch_rules_windows(
+            &runner,
+            Some("198.51.100.10:51820"),
+            Some("10.8.0.2"),
+            &mut state,
+        )
+        .unwrap();
         {
             let calls = runner.calls.borrow();
-            assert!(calls.iter().any(|(c, _)| c.contains("blockinbound,blockoutbound")));
-            assert!(calls.iter().any(|(c, _)| c.contains("EnclingKillSwitch_AllowEndpoint")));
+            assert!(calls
+                .iter()
+                .any(|(c, _)| c.contains("blockinbound,blockoutbound")));
+            assert!(calls
+                .iter()
+                .any(|(c, _)| c.contains("EnclingKillSwitch_AllowEndpoint")));
         }
 
         remove_killswitch_rules_windows(&runner, &mut state).unwrap();
         let calls = runner.calls.borrow();
-        assert!(calls.iter().any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
-        assert!(calls.iter().any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
-        assert!(calls.iter().any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
+        assert!(calls
+            .iter()
+            .any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
+        assert!(calls
+            .iter()
+            .any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
+        assert!(calls
+            .iter()
+            .any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1752,10 +2090,14 @@ Firewall Policy                        BlockInbound,AllowOutbound\n"
             },
             &mut state,
             true,
+            &no_probe,
         );
         assert!(reply.ok);
         assert!(runner.calls.borrow().iter().any(|(c, s)| {
-            c == "nft -f -" && s.as_deref().unwrap_or("").contains("delete table inet encling_ks")
+            c == "nft -f -"
+                && s.as_deref()
+                    .unwrap_or("")
+                    .contains("delete table inet encling_ks")
         }));
         let _ = fs::remove_dir_all(&dir);
     }

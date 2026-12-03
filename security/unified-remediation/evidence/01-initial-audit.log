@@ -1,0 +1,168 @@
+=== GIT STATE ===
+* main 0af6561 [origin/main] fix: handle foreign key constraints on device deletion and improve wireguard handshake status check
+0af656167845f58437397cccc17391fa0a313e82
+## main...origin/main
+?? security/unified-remediation/
+=== REPO STRUCTURE ===
+.
+./apps
+./apps/android
+./apps/android/app
+./apps/android/app/build.gradle.kts
+./apps/android/app/src
+./apps/android/build.gradle.kts
+./apps/android/gradle.properties
+./apps/android/settings.gradle.kts
+./apps/api
+./apps/api/migrations
+./apps/api/migrations/0001_init.sql
+./apps/api/migrations/0002_auth.sql
+./apps/api/migrations/0003_security_remediation.sql
+./apps/api/node_modules
+./apps/api/package.json
+./apps/api/package-lock.json
+./apps/api/src
+./apps/api/src/index.ts
+./apps/api/src/lib
+./apps/api/src/routes
+./apps/api/src/types.ts
+./apps/api/test
+./apps/api/test/core.test.ts
+./apps/api/test/infra.test.ts
+./apps/api/test/node-env.d.ts
+./apps/api/test/remediation.test.ts
+./apps/api/test/security.test.ts
+./apps/api/tsconfig.json
+./apps/api/.wrangler
+./apps/api/wrangler.toml
+./apps/desktop
+./apps/desktop/helper
+./apps/desktop/helper/Cargo.lock
+./apps/desktop/helper/Cargo.toml
+./apps/desktop/helper/src
+./apps/desktop/helper/target
+./apps/desktop/src
+./apps/desktop/src/app.js
+./apps/desktop/src/index.html
+./apps/desktop/src/styles.css
+./apps/desktop/src-tauri
+./apps/desktop/src-tauri/build.rs
+./apps/desktop/src-tauri/Cargo.lock
+./apps/desktop/src-tauri/Cargo.toml
+./apps/desktop/src-tauri/gen
+./apps/desktop/src-tauri/icons
+./apps/desktop/src-tauri/src
+./apps/desktop/src-tauri/target
+./apps/desktop/src-tauri/tauri.conf.json
+./apps/node-agent
+./apps/node-agent/Cargo.lock
+./apps/node-agent/Cargo.toml
+./apps/node-agent/src
+./apps/node-agent/src/main.rs
+./apps/node-agent/target
+./docs
+./docs/api.md
+./docs/architecture.md
+./docs/privacy.md
+./docs/runbook.md
+./docs/security.md
+./.git
+./.github
+./.github/workflows
+./.github/workflows/agent.yml
+./.github/workflows/android.yml
+./.github/workflows/api.yml
+./.github/workflows/desktop.yml
+./.gitignore
+./infra
+./infra/beta-invites.mjs
+./infra/cloud-init.yaml
+./infra/d1-backup.sh
+./infra/encling-agent.service
+./infra/encling-helper.service
+./infra/enroll-node.sh
+./infra/gen-keys.mjs
+./infra/nftables.conf
+./infra/nftables.conf.tmpl
+./infra/provision-node.sh
+./infra/test-infra-templates.sh
+./infra/unbound.conf
+./infra/verify-node.sh
+./README.md
+./security
+./security/phase-4.1
+./security/phase-4.1/baseline.md
+./security/phase-4.1/defect-register.md
+./security/phase-4.1/evidence
+./security/phase-4.1/evidence/privilege-probes.log
+./security/phase-4.1/evidence/verification-run.log
+./security/phase-4.1/lab-setup.md
+./security/phase-4.1/launch-vm-lab.sh
+./security/phase-4.1/REPORT.md
+./security/phase-4.2
+./security/phase-4.2/evidence
+./security/phase-4.2/evidence/host-preflight.log
+./security/phase-4.2/evidence/lab-preflight.log
+./security/phase-4.2/host-capabilities.md
+./security/phase-4.2/lab-architecture.md
+./security/phase-4.2/lab-ctl.sh
+./security/phase-4.2/lab-preflight.sh
+./security/phase-4.2/REPORT.md
+./security/phase-4.3
+./security/phase-4.3/evidence
+./security/phase-4.3/evidence/host-before.log
+./security/phase-4.3/evidence/vm-ab-dataplane.log
+./security/phase-4.3/evidence/vm-ab-external-egress.log
+./security/phase-4.3/evidence/vm-a-provision.log
+./security/phase-4.3/evidence/vm-a-verify.log
+./security/phase-4.3/evidence/vm-b-build.log
+./security/phase-4.3/evidence/vm-b-connect-routing.log
+./security/phase-4.3/evidence/vm-b-dns-ipv6.log
+./security/phase-4.3/evidence/vm-b-setup.log
+./security/phase-4.3/evidence/vm-b-zero-leak-proof.log
+./security/phase-4.3/network-topology.md
+./security/phase-4.3/REPORT.md
+./security/phase-4.4
+./security/phase-4.4/evidence
+./security/phase-4.4/evidence/host-before.log
+./security/phase-4.4/evidence/stage1-baseline.log
+./security/phase-4.4/evidence/stage2-state8-reboot.log
+./security/phase-4.4/evidence/stage2-states-1-4.log
+./security/phase-4.4/evidence/stage2-states-5-7.log
+./security/phase-4.4/evidence/stage2-vm-a-systemd-cycle.log
+./security/phase-4.4/evidence/stage3-f2-endpoint-drop.log
+./security/phase-4.4/evidence/stage3-failure-injection.log
+./security/phase-4.4/evidence/stage4-api-500-traceback.log
+./security/phase-4.4/evidence/stage4-api-reconciliation-a.log
+./security/phase-4.4/evidence/stage4-api-reconciliation-b.log
+./security/phase-4.4/evidence/stage5-regressions.log
+./security/phase-4.4/findings.md
+./security/phase-4.4/network-topology.md
+./security/phase-4.4/REPORT.md
+./security/unified-remediation
+./security/unified-remediation/evidence
+./security/unified-remediation/evidence/01-initial-audit.log
+=== TOOLCHAINS ===
+rustc 1.98.1 (48a229cea 2026-09-01)
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+x86_64-unknown-linux-gnu
+x86_64-unknown-linux-musl
+v24.22.1
+11.19.1
+ANDROID_HOME= ANDROID_SDK_ROOT=
+=== VM LAB STATUS ===
+encling-node-vm: running (pid=233678)
+encling-client-vm: running (pid=233694)
+=== HOST NETWORK BASELINE ===
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+wlo1             UP             50:5a:65:9e:20:a9 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+docker0          DOWN           12:ee:fa:39:fc:ae <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+br-7ffdf53b10bc  UP             16:34:9a:39:5d:a8 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+br-9831e9a1c835  UP             46:31:64:d7:61:3a <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth72b7d7e@if2  UP             b2:1e:1d:78:52:5c <BROADCAST,MULTICAST,UP,LOWER_UP> 
+veth063e4de@if2  UP             e2:3c:2b:45:a3:76 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+default via 192.168.29.1 dev wlo1 proto dhcp src 192.168.29.96 metric 600 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.18.0.0/16 dev br-9831e9a1c835 proto kernel scope link src 172.18.0.1 
+172.19.0.0/16 dev br-7ffdf53b10bc proto kernel scope link src 172.19.0.1 
+192.168.29.0/24 dev wlo1 proto kernel scope link src 192.168.29.96 metric 600 

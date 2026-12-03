@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use base64::{engine::general_purpose::STANDARD as B64, engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{
+    engine::general_purpose::STANDARD as B64, engine::general_purpose::URL_SAFE_NO_PAD, Engine as _,
+};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -89,7 +91,9 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
     {
         let mut stream = UnixStream::connect(HELPER_SOCK)
             .map_err(|e| format!("failed to connect to {HELPER_SOCK}: {e}"))?;
-        stream.write_all(&len.to_be_bytes()).map_err(|e| e.to_string())?;
+        stream
+            .write_all(&len.to_be_bytes())
+            .map_err(|e| e.to_string())?;
         stream.write_all(&bytes).map_err(|e| e.to_string())?;
         stream.flush().map_err(|e| e.to_string())?;
 
@@ -97,19 +101,26 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
         stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
         let reply_len = u32::from_be_bytes(len_buf) as usize;
         let mut reply_buf = vec![0u8; reply_len];
-        stream.read_exact(&mut reply_buf).map_err(|e| e.to_string())?;
+        stream
+            .read_exact(&mut reply_buf)
+            .map_err(|e| e.to_string())?;
         serde_json::from_slice(&reply_buf).map_err(|e| e.to_string())
     }
 
     #[cfg(windows)]
     {
         use std::ptr::null_mut;
-        use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+        };
         use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, WriteFile,
+            CreateFileW, ReadFile, WriteFile, FILE_SHARE_NONE, OPEN_EXISTING,
         };
 
-        let pipe_wide: Vec<u16> = HELPER_PIPE.encode_utf16().chain(std::iter::once(0)).collect();
+        let pipe_wide: Vec<u16> = HELPER_PIPE
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let handle = unsafe {
             CreateFileW(
                 pipe_wide.as_ptr(),
@@ -131,7 +142,13 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
 
         let mut written = 0u32;
         let write_ok = unsafe {
-            WriteFile(handle, frame.as_ptr(), frame.len() as u32, &mut written, null_mut())
+            WriteFile(
+                handle,
+                frame.as_ptr(),
+                frame.len() as u32,
+                &mut written,
+                null_mut(),
+            )
         } != 0
             && written as usize == frame.len();
         if !write_ok {
@@ -141,9 +158,8 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
 
         let mut len_buf = [0u8; 4];
         let mut read = 0u32;
-        let got_len = unsafe {
-            ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut())
-        } != 0
+        let got_len = unsafe { ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut()) }
+            != 0
             && read == 4;
         if !got_len {
             unsafe { CloseHandle(handle) };
@@ -263,7 +279,9 @@ fn await_loopback_code(port: u16) -> Result<String, String> {
     let (mut stream, _) = listener.accept().map_err(|e| e.to_string())?;
     let mut reader = BufReader::new(&stream);
     let mut request_line = String::new();
-    reader.read_line(&mut request_line).map_err(|e| e.to_string())?;
+    reader
+        .read_line(&mut request_line)
+        .map_err(|e| e.to_string())?;
 
     let code = request_line
         .split_whitespace()
@@ -321,4 +339,22 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running encling desktop");
+}
+
+#[cfg(test)]
+mod windows_compile_guard {
+    // Regression guard for UR-06: the cfg(windows) named-pipe client above imports
+    // ReadFile/WriteFile, which windows-sys 0.59 exports only when the Win32_System_IO
+    // feature is enabled (their signatures reference System::IO::OVERLAPPED). If the
+    // feature is dropped from Cargo.toml, the helper pipe client fails to compile with
+    // E0432 on Windows (unresolved import) — an error invisible on Linux builds.
+    #[test]
+    fn windows_sys_feature_win32_system_io_is_declared() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(
+            manifest.contains("\"Win32_System_IO\""),
+            "windows-sys must enable Win32_System_IO or the cfg(windows) pipe client \
+             fails to compile on Windows (E0432: unresolved imports ReadFile/WriteFile)"
+        );
+    }
 }

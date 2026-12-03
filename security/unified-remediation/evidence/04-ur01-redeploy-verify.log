@@ -1,0 +1,14 @@
+## T0 baseline: active active
+## T1 restart wg-quick@wg0
+wg=active agent=active agentPID=3083
+## T3 admin-down wg0 (data-plane failure, unit stays active)
+agent=active
+## T3b up again
+wg=active agent=active
+## T3 journal (sync interval 15s) — admin-down detection by new agent binary (d0268728)
+Dec 02 21:42:47 encling-node-agent[3083]: agent sync error: wireguard interface wg0 is administratively down
+Dec 02 21:43:02 encling-node-agent[3083]: agent sync error: wireguard interface wg0 is administratively down
+Dec 02 21:43:17 encling-node-agent[3083]: agent sync error: wireguard interface wg0 is administratively down
+## T3b after ip link set wg0 up — no new sync errors in following 25s window; agent-state.json intact
+systemctl: encling-agent=active wg-quick@wg0=active
+RESULT: UR-01 fix verified against current source (agent fails closed on admin-down, survives wg-quick restart via BindsTo+WantedBy, recovers automatically)

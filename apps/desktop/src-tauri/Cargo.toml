@@ -20,4 +20,8 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",
+  # ReadFile/WriteFile (and named-pipe ConnectNamedPipe) reference System::IO::OVERLAPPED,
+  # so windows-sys 0.59 gates them behind Win32_System_IO. Without this feature the
+  # cfg(windows) pipe client in src/main.rs fails to compile (E0432) on Windows.
+  "Win32_System_IO",
 ] }

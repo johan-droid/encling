@@ -1,0 +1,651 @@
+=== API TESTS & TYPECHECK ===
+
+> encling-api@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/ashutoshsahoo/Downloads/Encling /encling/apps/api
+
+ ✓ test/core.test.ts (3 tests) 13ms
+ ✓ test/security.test.ts (3 tests) 38ms
+ ✓ test/infra.test.ts (3 tests) 38ms
+ ✓ test/remediation.test.ts (6 tests) 58ms
+
+ Test Files  4 passed (4)
+      Tests  15 passed (15)
+   Start at  03:40:21
+   Duration  644ms (transform 249ms, setup 0ms, collect 743ms, tests 147ms, environment 1ms, prepare 371ms)
+
+
+> encling-api@0.1.0 typecheck
+> tsc --noEmit
+
+=== NODE-AGENT TESTS, FMT & CLIPPY ===
+    Checking pin-project-lite v0.2.19
+    Checking tokio v1.54.1
+    Checking futures-util v0.3.34
+    Checking tracing v0.1.44
+    Checking http-body-util v0.1.5
+    Checking hyper v1.13.0
+    Checking tower v0.5.3
+    Checking tokio-rustls v0.26.6
+    Checking tower-http v0.6.11
+    Checking hyper-util v0.1.21
+    Checking hyper-rustls v0.27.10
+    Checking reqwest v0.12.28
+    Checking encling-node-agent v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/node-agent)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.70s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/main.rs (apps/node-agent/target/debug/deps/encling_node_agent-ac66cbfa88b79dce)
+
+running 7 tests
+test tests::parses_wg_dump_and_computes_deltas ... ok
+test tests::regression_agent_refuses_health_sync_when_wg_interface_down ... ok
+test tests::generates_agent_key_with_0600_and_derives_pubkey ... ok
+test tests::regression_expired_peer_removed_after_node_agent_restart ... ok
+test tests::regression_api_outage_and_recovery_enforces_local_expiry_and_recovers ... ok
+test tests::regression_node_agent_restart_during_usage_reporting_preserves_seq_and_delta ... ok
+test tests::signs_sync_request_matching_canonical_format ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+=== HELPER TESTS, FMT & CLIPPY ===
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:242:
+ }
+ 
+ impl TempSecretFile {
+-    fn create_in(dir: &Path, filename_prefix: &str, ext: &str, content: &str) -> Result<Self, String> {
++    fn create_in(
++        dir: &Path,
++        filename_prefix: &str,
++        ext: &str,
++        content: &str,
++    ) -> Result<Self, String> {
+         let pid = std::process::id();
+         let nanos = std::time::SystemTime::now()
+             .duration_since(std::time::UNIX_EPOCH)
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:315:
+     let (ip_str, prefix_str) = cidr
+         .split_once('/')
+         .ok_or_else(|| format!("invalid CIDR: {cidr}"))?;
+-    let ip: IpAddr = ip_str.parse().map_err(|_| format!("invalid IP: {ip_str}"))?;
++    let ip: IpAddr = ip_str
++        .parse()
++        .map_err(|_| format!("invalid IP: {ip_str}"))?;
+     let prefix: u8 = prefix_str
+         .parse()
+         .map_err(|_| format!("invalid prefix: {prefix_str}"))?;
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:434:
+     let _ = runner.run("resolvectl", &["revert", WG_IFACE], None);
+     let _ = runner.run(
+         "ip",
+-        &["-4", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
++        &[
++            "-4", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:441:
+         "ip",
+-        &["-4", "rule", "del", "table", "main", "suppress_prefixlength", "0"],
++        &[
++            "-4",
++            "rule",
++            "del",
++            "table",
++            "main",
++            "suppress_prefixlength",
++            "0",
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:446:
+         "ip",
+-        &["-6", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
++        &[
++            "-6", "rule", "del", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
++        ],
+         None,
+     );
+     let _ = runner.run("ip", &["-4", "route", "flush", "table", WG_TABLE], None);
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:458:
+     cfg: &TunnelConfig,
+     state: &mut HelperState,
+ ) -> Result<(), String> {
+-    let key_file = TempSecretFile::create_in(key_dir, "encling-wg", "key", &format!("{}\n", cfg.private_key))?;
++    let key_file = TempSecretFile::create_in(
++        key_dir,
++        "encling-wg",
++        "key",
++        &format!("{}\n", cfg.private_key),
++    )?;
+     let key_path = key_file.path_str()?;
+ 
+     cleanup_linux_networking(runner);
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:469:
+     }
+ 
+     let setup_res = (|| -> Result<(), String> {
+-        runner.run("ip", &["link", "add", "dev", WG_IFACE, "type", "wireguard"], None)?;
++        runner.run(
++            "ip",
++            &["link", "add", "dev", WG_IFACE, "type", "wireguard"],
++            None,
++        )?;
+ 
+         let allowed = cfg.allowed_ips.join(",");
+         let keepalive = cfg.keepalive.to_string();
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:494:
+             None,
+         )?;
+ 
+-        runner.run("ip", &["-4", "address", "add", &cfg.address, "dev", WG_IFACE], None)?;
++        runner.run(
++            "ip",
++            &["-4", "address", "add", &cfg.address, "dev", WG_IFACE],
++            None,
++        )?;
+         runner.run("ip", &["link", "set", "up", "dev", WG_IFACE], None)?;
+ 
+         // Policy routing: send all IPv4 traffic through table 51820 except marked WireGuard packets,
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:501:
+         // and blackhole IPv6 so IPv6 never leaks over the physical interface.
+         runner.run(
+             "ip",
+-            &["-4", "route", "replace", "default", "dev", WG_IFACE, "table", WG_TABLE],
++            &[
++                "-4", "route", "replace", "default", "dev", WG_IFACE, "table", WG_TABLE,
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:508:
+             "ip",
+-            &["-4", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
++            &[
++                "-4", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:513:
+             "ip",
+-            &["-4", "rule", "add", "table", "main", "suppress_prefixlength", "0"],
++            &[
++                "-4",
++                "rule",
++                "add",
++                "table",
++                "main",
++                "suppress_prefixlength",
++                "0",
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:518:
+             "ip",
+-            &["-6", "route", "replace", "blackhole", "default", "table", WG_TABLE],
++            &[
++                "-6",
++                "route",
++                "replace",
++                "blackhole",
++                "default",
++                "table",
++                WG_TABLE,
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:523:
+             "ip",
+-            &["-6", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE],
++            &[
++                "-6", "rule", "add", "not", "fwmark", WG_FWMARK, "table", WG_TABLE,
++            ],
+             None,
+         )?;
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:593:
+     let conf_file = TempSecretFile::create_in(key_dir, WG_IFACE, "conf", &conf_text)?;
+     let conf_path = conf_file.path_str()?;
+ 
+-    let _ = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
++    let _ = runner.run(
++        "wireguard.exe",
++        &["/uninstalltunnelservice", WG_IFACE],
++        None,
++    );
+     let tunnel_ip = cfg.address.split('/').next().unwrap_or("").to_string();
+ 
+     if state.killswitch {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:636:
+     drop(conf_file);
+ 
+     if let Err(err) = setup_res {
+-        let _ = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
++        let _ = runner.run(
++            "wireguard.exe",
++            &["/uninstalltunnelservice", WG_IFACE],
++            None,
++        );
+         if state.killswitch {
+             let _ = apply_killswitch_rules_windows(runner, None, None, state);
+         }
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:677:
+ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
+     #[cfg(target_os = "windows")]
+     {
+-        let wg_res = runner.run("wireguard.exe", &["/uninstalltunnelservice", WG_IFACE], None);
++        let wg_res = runner.run(
++            "wireguard.exe",
++            &["/uninstalltunnelservice", WG_IFACE],
++            None,
++        );
+         let ks_res = if state.killswitch {
+             remove_killswitch_rules_windows(runner, state)
+         } else {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:709:
+     }
+ }
+ 
+-fn apply_killswitch_rules_linux(runner: &dyn NetRunner, endpoint: Option<&str>) -> Result<(), String> {
++fn apply_killswitch_rules_linux(
++    runner: &dyn NetRunner,
++    endpoint: Option<&str>,
++) -> Result<(), String> {
+     let ep_rule = if let Some(ep_str) = endpoint {
+         let (ep_ip, ep_port) = validate_endpoint(ep_str)?;
+         match ep_ip {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:788:
+ 
+     let _ = runner.run(
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowLoopback"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowLoopback",
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:795:
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowEndpoint"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowEndpoint",
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:800:
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowTunnel"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowTunnel",
++        ],
+         None,
+     );
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:874:
+ }
+ 
+ #[allow(dead_code)]
+-fn remove_killswitch_rules_windows(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
++fn remove_killswitch_rules_windows(
++    runner: &dyn NetRunner,
++    state: &mut HelperState,
++) -> Result<(), String> {
+     let _ = runner.run(
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowLoopback"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowLoopback",
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:884:
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowEndpoint"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowEndpoint",
++        ],
+         None,
+     );
+     let _ = runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:889:
+         "netsh",
+-        &["advfirewall", "firewall", "delete", "rule", "name=EnclingKillSwitch_AllowTunnel"],
++        &[
++            "advfirewall",
++            "firewall",
++            "delete",
++            "rule",
++            "name=EnclingKillSwitch_AllowTunnel",
++        ],
+         None,
+     );
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:894:
+     if let Some(prior) = state.prior_win_policies.take() {
+         runner.run(
+             "netsh",
+-            &["advfirewall", "set", "domainprofile", "firewallpolicy", &prior.domain],
++            &[
++                "advfirewall",
++                "set",
++                "domainprofile",
++                "firewallpolicy",
++                &prior.domain,
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:901:
+             "netsh",
+-            &["advfirewall", "set", "privateprofile", "firewallpolicy", &prior.private_profile],
++            &[
++                "advfirewall",
++                "set",
++                "privateprofile",
++                "firewallpolicy",
++                &prior.private_profile,
++            ],
+             None,
+         )?;
+         runner.run(
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:906:
+             "netsh",
+-            &["advfirewall", "set", "publicprofile", "firewallpolicy", &prior.public_profile],
++            &[
++                "advfirewall",
++                "set",
++                "publicprofile",
++                "firewallpolicy",
++                &prior.public_profile,
++            ],
+             None,
+         )
+     } else {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1023:
+                     state.persist();
+                     HelperReply::basic(
+                         true,
+-                        if state.connected { "connected" } else { "disconnected" },
++                        if state.connected {
++                            "connected"
++                        } else {
++                            "disconnected"
++                        },
+                     )
+                 }
+                 Err(err) => {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1030:
+                     let mut reply = HelperReply::basic(
+                         false,
+-                        if state.connected { "connected" } else { "disconnected" },
++                        if state.connected {
++                            "connected"
++                        } else {
++                            "disconnected"
++                        },
+                     );
+                     reply.error = Some(err);
+                     reply
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1194:
+         Err(_) => return,
+     };
+     let reply = match serde_json::from_slice::<HelperRequest>(&frame) {
+-        Ok(req) => handle_authenticated_request(runner, key_dir, req, state, peer_ok, &probe_tunnel_resolver),
++        Ok(req) => handle_authenticated_request(
++            runner,
++            key_dir,
++            req,
++            state,
++            peer_ok,
++            &probe_tunnel_resolver,
++        ),
+         Err(err) => {
+             let mut reply = HelperReply::basic(false, "error");
+             reply.error = Some(format!("invalid command: {err}"));
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1209:
+ #[cfg(windows)]
+ fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut HelperState) {
+     use std::ptr::null_mut;
+-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
++    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE};
+     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+-    use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
++    use windows_sys::Win32::Storage::FileSystem::{
++        FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
++    };
+     use windows_sys::Win32::System::Pipes::{
+         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1268:
+         if connected {
+             let mut len_buf = [0u8; 4];
+             let mut read = 0u32;
+-            let got_len = unsafe {
+-                ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut())
+-            } != 0
+-                && read == 4;
++            let got_len =
++                unsafe { ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut()) } != 0
++                    && read == 4;
+             if got_len {
+                 let len = u32::from_be_bytes(len_buf) as usize;
+                 if len > 0 && len <= MAX_FRAME_BYTES {
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1295:
+                     }
+                     if offset == len {
+                         let reply = match serde_json::from_slice::<HelperRequest>(&payload) {
+-                            Ok(req) => handle_authenticated_request(runner, key_dir, req, state, true, &probe_tunnel_resolver),
++                            Ok(req) => handle_authenticated_request(
++                                runner,
++                                key_dir,
++                                req,
++                                state,
++                                true,
++                                &probe_tunnel_resolver,
++                            ),
+                             Err(err) => {
+                                 let mut reply = HelperReply::basic(false, "error");
+                                 reply.error = Some(format!("invalid command: {err}"));
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1309:
+                                 out.extend_from_slice(&bytes);
+                                 let mut written = 0u32;
+                                 unsafe {
+-                                    WriteFile(handle, out.as_ptr(), out.len() as u32, &mut written, null_mut());
++                                    WriteFile(
++                                        handle,
++                                        out.as_ptr(),
++                                        out.len() as u32,
++                                        &mut written,
++                                        null_mut(),
++                                    );
+                                     FlushFileBuffers(handle);
+                                 }
+                             }
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1474:
+     fn regression_unauthorized_local_helper_request_rejected() {
+         let dir = temp_dir_for_test("unauth");
+         let runner = FakeNetRunner::new(None);
+-        let mut state = HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
++        let mut state =
++            HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
+ 
+         let bad_token_req = HelperRequest {
+             token: "wrong-token".to_string(),
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1482:
+                 config: sample_config(),
+             },
+         };
+-        let reply1 = handle_authenticated_request(&runner, &dir, bad_token_req, &mut state, true, &no_probe);
++        let reply1 =
++            handle_authenticated_request(&runner, &dir, bad_token_req, &mut state, true, &no_probe);
+         assert!(!reply1.ok);
+         assert_eq!(reply1.state, "unauthorized");
+         assert!(runner.calls.borrow().is_empty());
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1491:
+             token: "expected-secret-token".to_string(),
+             command: HelperCommand::Status,
+         };
+-        let reply2 = handle_authenticated_request(&runner, &dir, bad_uid_req, &mut state, false, &no_probe);
++        let reply2 =
++            handle_authenticated_request(&runner, &dir, bad_uid_req, &mut state, false, &no_probe);
+         assert!(!reply2.ok);
+         assert_eq!(reply2.state, "unauthorized");
+         let _ = fs::remove_dir_all(&dir);
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1501:
+     fn regression_partial_network_config_failure_rolls_back_and_cleans_key() {
+         let dir = temp_dir_for_test("rollback");
+         let runner = FakeNetRunner::new(Some("resolvectl dns"));
+-        let mut state = HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
++        let mut state =
++            HelperState::new("expected-secret-token".to_string(), dir.join("state.json"));
+ 
+         let req = HelperRequest {
+             token: "expected-secret-token".to_string(),
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1515:
+         assert!(!state.connected);
+ 
+         let calls = runner.calls.borrow();
+-        assert!(calls.iter().any(|(c, _)| c == "ip -4 route replace default dev encling0 table 51820"));
+-        assert!(calls.iter().any(|(c, _)| c == "ip -6 route replace blackhole default table 51820"));
++        assert!(calls
++            .iter()
++            .any(|(c, _)| c == "ip -4 route replace default dev encling0 table 51820"));
++        assert!(calls
++            .iter()
++            .any(|(c, _)| c == "ip -6 route replace blackhole default table 51820"));
+         // Verify full rollback executed after resolvectl failure.
+         assert_eq!(calls.last().unwrap().0, "ip link del encling0");
+         assert!(calls.iter().any(|(c, _)| c == "resolvectl revert encling0"));
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1580:
+         assert_eq!(reply.state, "connected");
+         assert_eq!(reply.reachable, Some(false));
+         // Probe must target the resolver recorded at connect time.
+-        assert_eq!(probe_target.get(), Some("10.8.0.1".parse::<IpAddr>().unwrap()));
++        assert_eq!(
++            probe_target.get(),
++            Some("10.8.0.1".parse::<IpAddr>().unwrap())
++        );
+ 
+         // Stale handshake: reachable must be None even with a passing probe.
+         let stale_ts = unix_now_secs().saturating_sub(MAX_HANDSHAKE_AGE_SECS + 60);
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1644:
+         assert!(disconnect.ok);
+         assert_eq!(state.active_dns, None);
+         let raw = fs::read_to_string(dir.join("state.json")).unwrap();
+-        assert!(!raw.contains("\"10.8.0.1\""), "resolver leaked into persisted state after disconnect");
++        assert!(
++            !raw.contains("\"10.8.0.1\""),
++            "resolver leaked into persisted state after disconnect"
++        );
+         let _ = fs::remove_dir_all(&dir);
+     }
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1764:
+         let mut recovered = HelperState::new("tok".to_string(), state_path);
+         recover_persisted_state(&runner_restart, &mut recovered).unwrap();
+         assert!(recovered.killswitch);
+-        assert!(runner_restart.calls.borrow().iter().any(|(c, _)| c == "nft -f -"));
++        assert!(runner_restart
++            .calls
++            .borrow()
++            .iter()
++            .any(|(c, _)| c == "nft -f -"));
+         let _ = fs::remove_dir_all(&dir);
+     }
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1840:
+             .iter()
+             .position(|(c, _)| c == "ip link add dev encling0 type wireguard")
+             .unwrap();
+-        assert!(nft_pos < link_pos, "kill switch must update before tunnel interface comes up");
++        assert!(
++            nft_pos < link_pos,
++            "kill switch must update before tunnel interface comes up"
++        );
+         let _ = fs::remove_dir_all(&dir);
+     }
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1865:
+             .to_string());
+ 
+         let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
+-        apply_killswitch_rules_windows(&runner, Some("198.51.100.10:51820"), Some("10.8.0.2"), &mut state).unwrap();
++        apply_killswitch_rules_windows(
++            &runner,
++            Some("198.51.100.10:51820"),
++            Some("10.8.0.2"),
++            &mut state,
++        )
++        .unwrap();
+         {
+             let calls = runner.calls.borrow();
+-            assert!(calls.iter().any(|(c, _)| c.contains("blockinbound,blockoutbound")));
+-            assert!(calls.iter().any(|(c, _)| c.contains("EnclingKillSwitch_AllowEndpoint")));
++            assert!(calls
++                .iter()
++                .any(|(c, _)| c.contains("blockinbound,blockoutbound")));
++            assert!(calls
++                .iter()
++                .any(|(c, _)| c.contains("EnclingKillSwitch_AllowEndpoint")));
+         }
+ 
+         remove_killswitch_rules_windows(&runner, &mut state).unwrap();
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1876:
+         let calls = runner.calls.borrow();
+-        assert!(calls.iter().any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
+-        assert!(calls.iter().any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
+-        assert!(calls.iter().any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
++        assert!(calls
++            .iter()
++            .any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
++        assert!(calls
++            .iter()
++            .any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
++        assert!(calls
++            .iter()
++            .any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
+         let _ = fs::remove_dir_all(&dir);
+     }
+ 
+Diff in /home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper/src/main.rs:1902:
+         );
+         assert!(reply.ok);
+         assert!(runner.calls.borrow().iter().any(|(c, s)| {
+-            c == "nft -f -" && s.as_deref().unwrap_or("").contains("delete table inet encling_ks")
++            c == "nft -f -"
++                && s.as_deref()
++                    .unwrap_or("")
++                    .contains("delete table inet encling_ks")
+         }));
+         let _ = fs::remove_dir_all(&dir);
+     }

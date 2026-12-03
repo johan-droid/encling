@@ -58,6 +58,14 @@ agentRoutes.post("/sync", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Nonce already used" } }, 401);
   }
 
+  // Hygiene: nonces older than twice the timestamp window can never be replayed
+  // (such requests are already rejected by the timestamp check), so purge them.
+  await c.env.DB.prepare(
+    "DELETE FROM agent_nonces WHERE node_id = ?1 AND ts < ?2"
+  )
+    .bind(nodeId, now - 2 * MAX_CLOCK_SKEW_SECONDS)
+    .run();
+
   let payload: SyncPayload;
   try {
     payload = JSON.parse(rawBody) as SyncPayload;

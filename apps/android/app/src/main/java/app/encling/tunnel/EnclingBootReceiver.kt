@@ -17,9 +17,13 @@ class EnclingBootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val crypto = KeyStoreCrypto(context.applicationContext)
-                val tunnel = EnclingTunnel(context.applicationContext, crypto)
-                tunnel.restoreIfRunningOrRecover()
+                // Never crash the boot-time process (e.g. on Keystore or parse failures);
+                // a failed restore just leaves the tunnel down for the user to retry.
+                runCatching {
+                    val crypto = KeyStoreCrypto(context.applicationContext)
+                    val tunnel = EnclingTunnel(context.applicationContext, crypto)
+                    tunnel.restoreIfRunningOrRecover()
+                }
             } finally {
                 pendingResult.finish()
             }

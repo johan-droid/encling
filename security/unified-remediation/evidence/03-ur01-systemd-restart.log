@@ -1,0 +1,36 @@
+# UR-01 systemd restart matrix — VM A (encling-node-vm) — 2026-12-02T19:23:36Z
+## Unit after deploy
+BindsTo=wg-quick@wg0.service
+Restart=always
+WantedBy=multi-user.target wg-quick@wg0.service
+T0 baseline: active active 
+peers: 0
+## T1: restart wg-quick@wg0
+after restart wg=active agent=active agentPID=2925 peers=0
+Hint: You are currently not seeing messages from other users and the system.
+      Users in groups 'adm', 'systemd-journal' can see all messages.
+      Pass -q to turn off this notice.
+-- No entries --
+## T2: stop/start wg-quick@wg0
+after stop: wg=inactive agent=inactive
+after start: wg=active agent=active peers=0
+## T3: admin-down wg0 (data-plane failure, unit still active)
+agent=active
+after up: agent=active
+-- No entries --
+## T4: agent crash (kill -9)
+old=3039 new=3205 active=active
+next_seq: 134
+## T5: unbound restart + bind check
+unbound=active
+LISTEN 0      256         10.8.0.1:53        0.0.0.0:*    users:(("unbound",pid=3278,fd=4))                      
+172.66.147.243
+## T6: node reboot
+reboot issued 19:26:18
+VM A back up after ~55s
+post-reboot: wg=active agent=active unbound=active nftables=active
+wg0: wg0              UNKNOWN        10.8.0.1/24 
+peers: 0
+nft NAT:
+unbound: 1 listener
+enabled-links: encling-agent.service

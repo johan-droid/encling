@@ -10,6 +10,25 @@ export const deviceRoutes = new Hono<AppContext>();
 
 deviceRoutes.use("*", requireAuth);
 
+deviceRoutes.get("/", async (c) => {
+  const userId = c.get("userId");
+
+  const rows = await c.env.DB.prepare(
+    "SELECT id, public_key, platform, created_at FROM devices WHERE user_id = ?1 ORDER BY created_at, id"
+  )
+    .bind(userId)
+    .all<{ id: string; public_key: string; platform: string; created_at: number }>();
+
+  const devices = (rows.results ?? []).map((d) => ({
+    id: d.id,
+    publicKey: d.public_key,
+    platform: d.platform,
+    createdAt: d.created_at,
+  }));
+
+  return c.json({ devices });
+});
+
 deviceRoutes.post("/", async (c) => {
   const userId = c.get("userId");
   const body: { publicKey?: string; platform?: string } = await c.req
@@ -25,28 +44,26 @@ deviceRoutes.post("/", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Invalid publicKey or platform" } }, 400);
   }
 
-  const countRow = await c.env.DB.prepare(
-    "SELECT COUNT(*) as cnt FROM devices WHERE user_id = ?1"
-  )
-    .bind(userId)
-    .first<{ cnt: number }>();
-
-  if ((countRow?.cnt ?? 0) >= MAX_DEVICES_PER_USER) {
-    return c.json(
-      { error: { code: "device_limit", message: "Maximum 3 devices allowed per account" } },
-      409
-    );
-  }
-
   const id = `dev_${randomTokenBase64Url(12)}`;
   const now = Math.floor(Date.now() / 1000);
 
+  // Single-statement conditional insert keeps the per-user device limit
+  // atomic (no check-then-insert race window).
   try {
-    await c.env.DB.prepare(
-      "INSERT INTO devices (id, user_id, public_key, platform, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
+    const result = await c.env.DB.prepare(
+      `INSERT INTO devices (id, user_id, public_key, platform, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5
+       WHERE (SELECT COUNT(*) FROM devices WHERE user_id = ?2) < ${MAX_DEVICES_PER_USER}`
     )
       .bind(id, userId, body.publicKey, body.platform, now)
       .run();
+
+    if ((result.meta?.changes ?? 0) === 0) {
+      return c.json(
+        { error: { code: "device_limit", message: `Maximum ${MAX_DEVICES_PER_USER} devices allowed per account` } },
+        409
+      );
+    }
   } catch {
     return c.json({ error: { code: "bad_request", message: "Public key already registered" } }, 400);
   }
@@ -68,16 +85,14 @@ deviceRoutes.delete("/:id", async (c) => {
     return c.json({ error: { code: "bad_request", message: "Device not found" } }, 404);
   }
 
-  // Delete dependent leases before deleting the device row to satisfy foreign key constraints.
-  await c.env.DB.prepare("DELETE FROM leases WHERE device_id = ?1")
-    .bind(deviceId)
-    .run();
-
-  await c.env.DB.prepare(
-    "DELETE FROM devices WHERE id = ?1 AND user_id = ?2"
-  )
-    .bind(deviceId, userId)
-    .run();
+  // Phase 4.4 device-revocation fix: delete dependent leases and the device
+  // row in ONE transaction so a concurrent session creation cannot re-insert
+  // a lease between the two statements (which would fail the FK constraint),
+  // and so a partial failure cannot leave inconsistent state.
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM leases WHERE device_id = ?1").bind(deviceId),
+    c.env.DB.prepare("DELETE FROM devices WHERE id = ?1 AND user_id = ?2").bind(deviceId, userId),
+  ]);
 
   return c.json({ ok: true });
 });

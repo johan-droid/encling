@@ -106,6 +106,7 @@ impl Config {
 }
 
 trait WgRunner {
+    fn ensure_interface_up(&self, iface: &str) -> Result<(), String>;
     fn read_dump(&self, iface: &str) -> Result<HashMap<String, WgPeerState>, String>;
     fn set_peer(&self, iface: &str, public_key: &str, ip: &str) -> Result<(), String>;
     fn remove_peer(&self, iface: &str, public_key: &str) -> Result<(), String>;
@@ -114,6 +115,21 @@ trait WgRunner {
 struct SystemWgRunner;
 
 impl WgRunner for SystemWgRunner {
+    fn ensure_interface_up(&self, iface: &str) -> Result<(), String> {
+        let flags_path = format!("/sys/class/net/{iface}/flags");
+        let raw = fs::read_to_string(&flags_path)
+            .map_err(|e| format!("wireguard interface {iface} unavailable ({flags_path}): {e}"))?;
+        let trimmed = raw.trim().trim_start_matches("0x");
+        let flags = u32::from_str_radix(trimmed, 16)
+            .map_err(|e| format!("invalid interface flags for {iface}: {e}"))?;
+        if (flags & 0x1) == 0 {
+            return Err(format!(
+                "wireguard interface {iface} is administratively down"
+            ));
+        }
+        Ok(())
+    }
+
     fn read_dump(&self, iface: &str) -> Result<HashMap<String, WgPeerState>, String> {
         let out = Command::new("wg")
             .args(["show", iface, "dump"])
@@ -286,7 +302,14 @@ fn parse_wg_dump(output: &str) -> HashMap<String, WgPeerState> {
         let allowed_ips = parts[3].to_string();
         let rx = parts[5].parse::<u64>().unwrap_or(0);
         let tx = parts[6].parse::<u64>().unwrap_or(0);
-        peers.insert(pub_key, WgPeerState { allowed_ips, rx, tx });
+        peers.insert(
+            pub_key,
+            WgPeerState {
+                allowed_ips,
+                rx,
+                tx,
+            },
+        );
     }
     peers
 }
@@ -382,26 +405,35 @@ fn reconcile_startup(
 fn read_system_load() -> f64 {
     fs::read_to_string("/proc/loadavg")
         .ok()
-        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+        })
         .unwrap_or(0.0)
+}
+
+struct SyncTarget<'a> {
+    node_id: &'a str,
+    iface: &'a str,
+    key: &'a SigningKey,
+    state_path: &'a Path,
 }
 
 fn sync_once(
     transport: &dyn SyncTransport,
     wg: &dyn WgRunner,
-    node_id: &str,
-    iface: &str,
-    key: &SigningKey,
+    target: &SyncTarget<'_>,
     state: &mut AgentState,
-    state_path: &Path,
     now: u64,
 ) -> Result<(), String> {
-    let expired = purge_expired_local_peers(wg, iface, &mut state.expiries, now)?;
+    wg.ensure_interface_up(target.iface)?;
+    let expired = purge_expired_local_peers(wg, target.iface, &mut state.expiries, now)?;
     if !expired.is_empty() {
-        save_state(state_path, state)?;
+        save_state(target.state_path, state)?;
     }
 
-    let current = wg.read_dump(iface)?;
+    let current = wg.read_dump(target.iface)?;
     let current_counters: HashMap<String, (u64, u64)> = current
         .iter()
         .map(|(k, v)| (k.clone(), (v.rx, v.tx)))
@@ -415,7 +447,7 @@ fn sync_once(
             usage,
             snapshot_counters: current_counters.clone(),
         });
-        save_state(state_path, state)?;
+        save_state(target.state_path, state)?;
     }
 
     let pending = state.pending_event.as_ref().unwrap().clone();
@@ -428,8 +460,8 @@ fn sync_once(
         serde_json::to_vec(&req_body).map_err(|e| format!("json serialize error: {e}"))?;
 
     let nonce = random_nonce();
-    let sig = sign_sync_request(key, now, &nonce, &body_bytes);
-    let parsed = transport.post_sync(node_id, now, &nonce, &sig, &body_bytes)?;
+    let sig = sign_sync_request(target.key, now, &nonce, &body_bytes);
+    let parsed = transport.post_sync(target.node_id, now, &nonce, &sig, &body_bytes)?;
 
     if parsed.reason.as_deref() == Some("stale_sequence") && parsed.ack_seq >= pending.seq {
         // Recover from lost local sequence state without double-applying stale usage.
@@ -448,14 +480,14 @@ fn sync_once(
         ));
     }
 
-    reconcile_peers(wg, iface, &current, &parsed.peers)?;
+    reconcile_peers(wg, target.iface, &current, &parsed.peers)?;
 
     state.expiries.clear();
     for peer in parsed.peers {
         state.expiries.insert(peer.public_key, peer.expires_at);
     }
 
-    save_state(state_path, state)?;
+    save_state(target.state_path, state)?;
     Ok(())
 }
 
@@ -515,21 +547,20 @@ fn main() {
     let wg = SystemWgRunner;
 
     let mut state = load_state(&cfg.state_path).expect("failed to load durable agent state");
-    if let Err(err) = reconcile_startup(&wg, &cfg.wg_iface, &mut state, &cfg.state_path, unix_now()) {
+    if let Err(err) = reconcile_startup(&wg, &cfg.wg_iface, &mut state, &cfg.state_path, unix_now())
+    {
         eprintln!("startup reconciliation error: {err}");
     }
 
+    let target = SyncTarget {
+        node_id: &cfg.node_id,
+        iface: &cfg.wg_iface,
+        key: &key,
+        state_path: &cfg.state_path,
+    };
+
     loop {
-        if let Err(err) = sync_once(
-            &transport,
-            &wg,
-            &cfg.node_id,
-            &cfg.wg_iface,
-            &key,
-            &mut state,
-            &cfg.state_path,
-            unix_now(),
-        ) {
+        if let Err(err) = sync_once(&transport, &wg, &target, &mut state, unix_now()) {
             eprintln!("agent sync error: {err}");
         }
 
@@ -544,6 +575,7 @@ mod tests {
     use std::cell::RefCell;
 
     struct FakeWgRunner {
+        iface_up: RefCell<bool>,
         peers: RefCell<HashMap<String, WgPeerState>>,
         removed: RefCell<Vec<String>>,
     }
@@ -551,6 +583,7 @@ mod tests {
     impl FakeWgRunner {
         fn new(initial: HashMap<String, WgPeerState>) -> Self {
             Self {
+                iface_up: RefCell::new(true),
                 peers: RefCell::new(initial),
                 removed: RefCell::new(Vec::new()),
             }
@@ -558,6 +591,16 @@ mod tests {
     }
 
     impl WgRunner for FakeWgRunner {
+        fn ensure_interface_up(&self, iface: &str) -> Result<(), String> {
+            if *self.iface_up.borrow() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "wireguard interface {iface} is administratively down"
+                ))
+            }
+        }
+
         fn read_dump(&self, _iface: &str) -> Result<HashMap<String, WgPeerState>, String> {
             Ok(self.peers.borrow().clone())
         }
@@ -582,8 +625,10 @@ mod tests {
         }
     }
 
+    type MockSyncHandler = Box<dyn Fn(u64, &[u8]) -> Result<SyncResponse, String>>;
+
     struct MockTransport {
-        handler: Box<dyn Fn(u64, &[u8]) -> Result<SyncResponse, String>>,
+        handler: MockSyncHandler,
     }
 
     impl SyncTransport for MockTransport {
@@ -647,9 +692,15 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
 
         let mut hasher = Sha256::new();
         hasher.update(body);
-        let expected_msg = format!("POST\n/v1/agent/sync\n{ts}\n{nonce}\n{:x}", hasher.finalize());
+        let expected_msg = format!(
+            "POST\n/v1/agent/sync\n{ts}\n{nonce}\n{:x}",
+            hasher.finalize()
+        );
 
-        assert!(key.verifying_key().verify(expected_msg.as_bytes(), &sig).is_ok());
+        assert!(key
+            .verifying_key()
+            .verify(expected_msg.as_bytes(), &sig)
+            .is_ok());
     }
 
     #[test]
@@ -675,11 +726,18 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
             pending_event: None,
         };
 
+        let target = SyncTarget {
+            node_id: "n1",
+            iface: "wg0",
+            key: &key,
+            state_path: &state_path,
+        };
+
         // Simulate crash/failure right after persisting pending_event when API fails.
         let failing_transport = MockTransport {
             handler: Box::new(|_, _| Err("connection reset".to_string())),
         };
-        let res = sync_once(&failing_transport, &wg, "n1", "wg0", &key, &mut state, &state_path, 1500);
+        let res = sync_once(&failing_transport, &wg, &target, &mut state, 1500);
         assert!(res.is_err());
 
         // Simulate process restart: reload AgentState from disk.
@@ -695,7 +753,9 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
             handler: Box::new(move |seq, body| {
                 seen_seqs.borrow_mut().push(seq);
                 let v: serde_json::Value = serde_json::from_slice(body).unwrap();
-                seen_rx.borrow_mut().push(v["usage"][0]["rx"].as_u64().unwrap());
+                seen_rx
+                    .borrow_mut()
+                    .push(v["usage"][0]["rx"].as_u64().unwrap());
                 assert_eq!(seq, 10);
                 assert_eq!(v["usage"][0]["rx"].as_u64().unwrap(), 4000);
                 assert_eq!(v["usage"][0]["tx"].as_u64().unwrap(), 7000);
@@ -711,7 +771,7 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
             }),
         };
 
-        sync_once(&ok_transport, &wg, "n1", "wg0", &key, &mut restarted_state, &state_path, 1515).unwrap();
+        sync_once(&ok_transport, &wg, &target, &mut restarted_state, 1515).unwrap();
         assert_eq!(restarted_state.next_seq, 11);
         assert_eq!(restarted_state.last_acked["peerA"], (5000, 9000));
         assert!(restarted_state.pending_event.is_none());
@@ -729,7 +789,7 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
                 })
             }),
         };
-        sync_once(&ok_transport2, &wg, "n1", "wg0", &key, &mut restarted_state, &state_path, 1530).unwrap();
+        sync_once(&ok_transport2, &wg, &target, &mut restarted_state, 1530).unwrap();
         let _ = fs::remove_file(&state_path);
     }
 
@@ -767,10 +827,17 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
             pending_event: None,
         };
 
+        let target = SyncTarget {
+            node_id: "n1",
+            iface: "wg0",
+            key: &key,
+            state_path: &state_path,
+        };
+
         let outage_transport = MockTransport {
             handler: Box::new(|_, _| Err("API unreachable".to_string())),
         };
-        let err = sync_once(&outage_transport, &wg, "n1", "wg0", &key, &mut state, &state_path, 1200);
+        let err = sync_once(&outage_transport, &wg, &target, &mut state, 1200);
         assert!(err.is_err());
 
         // Fail-closed: expired peer removed even while API is unreachable.
@@ -798,7 +865,7 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
                 })
             }),
         };
-        sync_once(&recovery_transport, &wg, "n1", "wg0", &key, &mut state, &state_path, 1215).unwrap();
+        sync_once(&recovery_transport, &wg, &target, &mut state, 1215).unwrap();
         assert!(wg.peers.borrow().contains_key("peerNew"));
         assert_eq!(state.next_seq, 2);
         let _ = fs::remove_file(&state_path);
@@ -859,5 +926,33 @@ peerB\t(none)\t(none)\t10.8.0.3/32\t0\t500\t1000\t25
             assert_eq!(mode, 0o600);
         }
         let _ = fs::remove_file(&key_path);
+    }
+
+    #[test]
+    fn regression_agent_refuses_health_sync_when_wg_interface_down() {
+        let state_path = temp_state_path("iface_down");
+        let key = SigningKey::from_bytes(&[5u8; 32]);
+        let wg = FakeWgRunner::new(HashMap::new());
+        *wg.iface_up.borrow_mut() = false;
+        let mut state = AgentState::default();
+        let target = SyncTarget {
+            node_id: "n1",
+            iface: "wg0",
+            key: &key,
+            state_path: &state_path,
+        };
+
+        let sync_called = RefCell::new(false);
+        let transport = MockTransport {
+            handler: Box::new(|_, _| {
+                panic!("post_sync must not be called while wg0 data plane is down");
+            }),
+        };
+
+        let res = sync_once(&transport, &wg, &target, &mut state, 2000);
+        assert!(res.is_err());
+        assert!(!*sync_called.borrow());
+        assert_eq!(state.next_seq, 1);
+        let _ = fs::remove_file(&state_path);
     }
 }

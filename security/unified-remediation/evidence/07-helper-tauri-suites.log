@@ -1,0 +1,38 @@
+=== HELPER FMT, CLIPPY, TEST ===
+    Checking encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.44s
+   Compiling encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running unittests src/main.rs (apps/desktop/helper/target/debug/deps/encling_helper-a3707eaa179ab1e7)
+
+running 13 tests
+test tests::regression_corrupt_helper_state_fails_closed_with_strict_killswitch ... ok
+test tests::roundtrips_length_prefixed_frames ... ok
+test tests::validates_clean_config_and_rejects_bad_endpoint ... ok
+test tests::rejects_postup_hook_in_config_json ... ok
+test tests::regression_missing_state_disconnect_clears_orphaned_killswitch ... ok
+test tests::regression_windows_config_and_firewall_policy_restoration ... ok
+test tests::regression_status_reports_real_wg_handshake_and_traffic_counters ... ok
+test tests::regression_unauthorized_local_helper_request_rejected ... ok
+test tests::regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably ... ok
+test tests::regression_connect_stores_resolver_and_disconnect_clears_it ... ok
+test tests::regression_partial_network_config_failure_rolls_back_and_cleans_key ... ok
+test tests::regression_reachable_requires_fresh_handshake_and_probe ... ok
+test tests::regression_killswitch_nft_and_persistence_across_helper_restart ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== TAURI FMT, CHECK, CLIPPY, TEST ===
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.64s
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.95s
+     Running unittests src/main.rs (apps/desktop/src-tauri/target/debug/deps/encling_desktop-1a9c3ef9d115410b)
+
+running 1 test
+test windows_compile_guard::windows_sys_feature_win32_system_io_is_declared ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -25,6 +25,8 @@ grep -q 'CapabilityBoundingSet=CAP_NET_ADMIN' "$UNIT"
 grep -q 'NoNewPrivileges=yes' "$UNIT"
 grep -q 'ProtectSystem=strict' "$UNIT"
 grep -q 'ProtectHome=yes' "$UNIT"
+grep -q 'BindsTo=wg-quick@wg0.service' "$UNIT"
+grep -q 'WantedBy=multi-user.target wg-quick@wg0.service' "$UNIT"
 ENV_LINE="$(grep -n '^Environment=ENCLING_NODE_ID=' "$UNIT" | cut -d: -f1)"
 ENVFILE_LINE="$(grep -n '^EnvironmentFile=-/etc/encling/agent.env' "$UNIT" | cut -d: -f1)"
 if [[ "${ENVFILE_LINE}" -le "${ENV_LINE}" ]]; then

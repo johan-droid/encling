@@ -44,6 +44,20 @@ function createSqliteD1(): D1Database {
         },
       };
     },
+    async batch(statements: Array<{ run(): Promise<unknown> }>) {
+      const results: unknown[] = [];
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        for (const s of statements) {
+          results.push(await s.run());
+        }
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
+      return results;
+    },
   } as unknown as D1Database;
 }
 
