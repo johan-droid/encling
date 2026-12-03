@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "../types";
 import { requireAuth } from "../lib/middleware";
+import { auditStatement } from "../lib/audit";
 import { randomTokenBase64Url } from "../lib/jwt";
 
 const MAX_DEVICES_PER_USER = 3;
@@ -88,10 +89,24 @@ deviceRoutes.delete("/:id", async (c) => {
   // Phase 4.4 device-revocation fix: delete dependent leases and the device
   // row in ONE transaction so a concurrent session creation cannot re-insert
   // a lease between the two statements (which would fail the FK constraint),
-  // and so a partial failure cannot leave inconsistent state.
+  // and so a partial failure cannot leave inconsistent state. The audit row is
+  // part of the same batch and is attributed to the authenticated device owner
+  // (not a generic 'admin' string), so revocation is always attributable.
+  const now = Math.floor(Date.now() / 1000);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM leases WHERE device_id = ?1").bind(deviceId),
     c.env.DB.prepare("DELETE FROM devices WHERE id = ?1 AND user_id = ?2").bind(deviceId, userId),
+    auditStatement(
+      c.env.DB,
+      {
+        actor: userId,
+        action: "device.revoke",
+        target: deviceId,
+        outcome: "applied",
+        correlationId: c.get("correlationId"),
+      },
+      now
+    ),
   ]);
 
   return c.json({ ok: true });

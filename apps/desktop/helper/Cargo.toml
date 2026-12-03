@@ -15,9 +15,15 @@ windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
+  # BCryptGenRandom (CSPRNG for the helper IPC token, W5).
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   # ReadFile/WriteFile on the named pipe reference System::IO::OVERLAPPED; without
   # this feature the cfg(windows) helper code fails to compile (E0432) on Windows.
   "Win32_System_IO",
   "Win32_System_Pipes",
+  # Helper Windows service + SCM watchdog integration (W10/W11).
+  "Win32_System_Services",
+  # OpenProcess/OpenProcessToken for per-connection pipe client SID checks (W6).
+  "Win32_System_Threading",
 ] }

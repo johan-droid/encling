@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -38,10 +39,17 @@ object TunnelConfigBuilder {
      * silently re-established at boot, after process death, or after a network change.
      */
     fun isSessionExpired(expiresAtIso8601: String, nowEpochMs: Long): Boolean {
-        val expiry = runCatching { Instant.parse(expiresAtIso8601).toEpochMilli() }.getOrNull()
-            ?: return true
+        val expiry = sessionExpiryEpochMs(expiresAtIso8601) ?: return true
         return nowEpochMs >= expiry
     }
+
+    /** Parsed lease expiry, or null when it is missing or unverifiable. */
+    fun sessionExpiryEpochMs(expiresAtIso8601: String): Long? =
+        runCatching { Instant.parse(expiresAtIso8601).toEpochMilli() }.getOrNull()
+
+    /** Milliseconds left on the lease; null when the expiry cannot be verified. */
+    fun sessionRemainingMs(expiresAtIso8601: String, nowEpochMs: Long): Long? =
+        sessionExpiryEpochMs(expiresAtIso8601)?.minus(nowEpochMs)
 
     fun deriveCaptureIpv6Address(ipv4Cidr: String): String? {
         val hostPart = ipv4Cidr.substringBefore("/").split(".")
@@ -79,7 +87,11 @@ object TunnelConfigBuilder {
 
 class EnclingTunnel(
     private val context: Context,
-    private val crypto: KeyStoreCrypto
+    private val crypto: KeyStoreCrypto,
+    // Deterministic seams: tests inject a fake clock and an immediate sleeper, so no
+    // test depends on wall-clock timing or real delays.
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val sleeper: suspend (Long) -> Unit = { delay(it) }
 ) : Tunnel {
 
     // One GoBackend instance per app process.
@@ -105,15 +117,24 @@ class EnclingTunnel(
     // Guards against concurrent reconnect attempts after network switches.
     private val reconnectInFlight = AtomicBoolean(false)
 
+    // Watches the persisted lease while connected so an expiry tears the tunnel
+    // down instead of forwarding traffic past the lease.
+    private var leaseWatchdog: Job? = null
+
     private companion object {
         // Grace period after onLost before probing the (possibly already-active) new network.
         const val RECONNECT_DELAY_MS = 500L
+        const val HANDSHAKE_POLL_INTERVAL_MS = 400L
     }
 
     override fun getName(): String = "encling"
 
     override fun onStateChange(newState: Tunnel.State) {
-        if (newState == Tunnel.State.DOWN && _state.value is VpnState.Connected) {
+        if (newState == Tunnel.State.DOWN &&
+            (_state.value is VpnState.Connected || _state.value is VpnState.Reconnecting)
+        ) {
+            leaseWatchdog?.cancelQuietly()
+            leaseWatchdog = null
             if (!expectingDown) {
                 // Tunnel went down outside disconnect() (e.g. user/system revoked the VPN):
                 // fail closed — drop the persisted session so it cannot be silently restored
@@ -156,8 +177,11 @@ class EnclingTunnel(
     }
 
     suspend fun connect(region: String, session: SessionConfig) {
-        if (TunnelConfigBuilder.isSessionExpired(session.expiresAt, System.currentTimeMillis())) {
-            _state.value = VpnState.Error("VPN session expired; select a region and reconnect", "session_expired")
+        if (TunnelConfigBuilder.isSessionExpired(session.expiresAt, clock())) {
+            _state.value = VpnState.Error(
+                SessionRestorePolicy.MESSAGE_SESSION_EXPIRED,
+                SessionRestorePolicy.CODE_SESSION_EXPIRED
+            )
             return
         }
         activeRegion = region
@@ -180,71 +204,145 @@ class EnclingTunnel(
         // State UP does not prove the server answered: require a strictly newer handshake.
         val freshHandshake = waitForFreshHandshake(previousHandshake, timeoutMs = 10_000)
         if (freshHandshake == null) {
-            withContext(Dispatchers.IO) {
-                runCatching { backend.setState(this@EnclingTunnel, Tunnel.State.DOWN, null) }
-            }
+            tearDownTunnel()
             _state.value = VpnState.Error("WireGuard handshake timed out")
             return
         }
 
         lastHandshakeEpochMs = freshHandshake
-        registerNetworkSwitchWatcher()
         _state.value = VpnState.Connected(
             region = region,
-            connectedAtEpochMs = System.currentTimeMillis()
+            connectedAtEpochMs = clock()
         )
+        registerNetworkSwitchWatcher()
+        startLeaseWatchdog(session.expiresAt)
     }
 
     suspend fun disconnect() {
+        cancelLeaseWatchdog()
+        unregisterNetworkSwitchWatcher()
+        clearPersistedSession()
+        lastConfig = null
+        lastHandshakeEpochMs = 0L
+        reconnectInFlight.set(false)
+        val stopped = tearDownTunnel()
+        // Never report Ready when the backend refused to stop: that would claim a
+        // disconnection that did not happen while traffic keeps flowing.
+        _state.value = SessionRecovery.disconnectState(stopped)
+    }
+
+    /** Stops the backend tunnel without treating an expected DOWN as a revocation. */
+    private suspend fun tearDownTunnel(): Boolean {
         expectingDown = true
-        try {
-            unregisterNetworkSwitchWatcher()
-            clearPersistedSession()
-            lastConfig = null
-            lastHandshakeEpochMs = 0L
+        return try {
             withContext(Dispatchers.IO) {
-                runCatching { backend.setState(this@EnclingTunnel, Tunnel.State.DOWN, null) }
+                runCatching {
+                    backend.setState(this@EnclingTunnel, Tunnel.State.DOWN, null)
+                }.isSuccess
             }
         } finally {
             expectingDown = false
         }
-        _state.value = VpnState.Ready
     }
 
-    suspend fun restoreIfRunningOrRecover() {
-        val running = withContext(Dispatchers.IO) {
-            runCatching { backend.runningTunnelNames }.getOrDefault(emptySet())
-        }
-        val saved = loadPersistedSession()
-        if (running.contains(name)) {
-            val stats = withContext(Dispatchers.IO) {
-                runCatching { backend.getStatistics(this@EnclingTunnel) }.getOrNull()
+    private fun cancelLeaseWatchdog() {
+        leaseWatchdog?.cancelQuietly()
+        leaseWatchdog = null
+    }
+
+    private fun startLeaseWatchdog(expiresAtIso8601: String) {
+        cancelLeaseWatchdog()
+        leaseWatchdog = scope.launch {
+            SessionLeaseWatchdog(clock, sleeper).awaitExpiry(expiresAtIso8601) {
+                if (_state.value is VpnState.Connected || _state.value is VpnState.Reconnecting) {
+                    expireLease()
+                }
             }
-            val latest = stats?.peers()?.maxOfOrNull { stats.peer(it)?.latestHandshakeEpochMillis ?: 0L } ?: 0L
-            if (latest > 0L) {
-                lastHandshakeEpochMs = latest
-                activeRegion = saved?.first ?: activeRegion
-                lastConfig = saved?.second ?: lastConfig
-                registerNetworkSwitchWatcher()
+        }
+    }
+
+    /** Safe disconnect when the lease elapses while the app stays active. */
+    private suspend fun expireLease() {
+        val stopped = tearDownTunnel()
+        unregisterNetworkSwitchWatcher()
+        clearPersistedSession()
+        lastConfig = null
+        lastHandshakeEpochMs = 0L
+        reconnectInFlight.set(false)
+        _state.value = SessionRecovery.stateFor(
+            SessionRestorePolicy.CODE_SESSION_EXPIRED,
+            stopped
+        )
+    }
+
+    /**
+     * Restores at start-up, after process death, or after a reboot. The persisted
+     * lease is evaluated before any running tunnel or handshake is trusted: an
+     * expired, missing, or unverifiable lease can never become Connected.
+     */
+    suspend fun restoreIfRunningOrRecover() {
+        val saved = loadPersistedSession()
+        val tunnelRunning = withContext(Dispatchers.IO) {
+            runCatching { backend.runningTunnelNames.contains(name) }.getOrDefault(false)
+        }
+        val latestHandshake = if (tunnelRunning) latestHandshakeEpochMs() else 0L
+
+        when (
+            val decision = SessionRestorePolicy.decide(
+                saved = saved,
+                tunnelRunning = tunnelRunning,
+                latestHandshakeEpochMs = latestHandshake,
+                nowEpochMs = clock()
+            )
+        ) {
+            is RestoreDecision.Idle -> Unit
+
+            is RestoreDecision.Restored -> {
+                val stats = withContext(Dispatchers.IO) {
+                    runCatching { backend.getStatistics(this@EnclingTunnel) }.getOrNull()
+                }
+                activeRegion = decision.region
+                lastConfig = decision.session
+                lastHandshakeEpochMs = decision.handshakeEpochMs
                 _state.value = VpnState.Connected(
-                    region = activeRegion,
-                    connectedAtEpochMs = System.currentTimeMillis(),
+                    region = decision.region,
+                    connectedAtEpochMs = clock(),
                     rxBytes = stats?.totalRx() ?: 0L,
                     txBytes = stats?.totalTx() ?: 0L
                 )
-                return
+                registerNetworkSwitchWatcher()
+                startLeaseWatchdog(decision.session.expiresAt)
             }
-        }
 
-        if (saved != null) {
-            if (TunnelConfigBuilder.isSessionExpired(saved.second.expiresAt, System.currentTimeMillis())) {
-                // Never silently re-establish an expired lease (fail closed).
+            is RestoreDecision.Reconnect -> {
+                if (VpnService.prepare(context) == null) {
+                    connect(decision.region, decision.session)
+                }
+            }
+
+            is RestoreDecision.RecoveryRequired -> {
+                // Clear the stale session bookkeeping first, then stop the tunnel so a
+                // running tunnel can never keep forwarding under an expired lease.
                 clearPersistedSession()
                 lastConfig = null
-            } else if (VpnService.prepare(context) == null) {
-                connect(saved.first, saved.second)
+                lastHandshakeEpochMs = 0L
+                unregisterNetworkSwitchWatcher()
+                cancelLeaseWatchdog()
+                val stopped = if (decision.teardown) tearDownTunnel() else true
+                reconnectInFlight.set(false)
+                _state.value = SessionRecovery.stateFor(decision.code, stopped)
             }
         }
+    }
+
+    /** Latest WireGuard handshake across peers, or 0 when the backend has none. */
+    private suspend fun latestHandshakeEpochMs(): Long {
+        val stats = withContext(Dispatchers.IO) {
+            runCatching { backend.getStatistics(this@EnclingTunnel) }.getOrNull()
+        } ?: return 0L
+        return stats.peers().maxOfOrNull {
+            stats.peer(it)?.latestHandshakeEpochMillis ?: 0L
+        } ?: 0L
     }
 
     suspend fun refreshStats() {
@@ -275,8 +373,8 @@ class EnclingTunnel(
     }
 
     private suspend fun waitForFreshHandshake(minEpochMs: Long, timeoutMs: Long): Long? {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
+        val deadline = clock() + timeoutMs
+        while (clock() < deadline) {
             val stats = withContext(Dispatchers.IO) {
                 runCatching { backend.getStatistics(this@EnclingTunnel) }.getOrNull()
             }
@@ -287,7 +385,7 @@ class EnclingTunnel(
                     return latest
                 }
             }
-            delay(400)
+            sleeper(HANDSHAKE_POLL_INTERVAL_MS)
         }
         return null
     }
@@ -311,7 +409,7 @@ class EnclingTunnel(
                     // after a short grace period. attemptReconnect is idempotent (in-flight
                     // guard) and safe to race with onAvailable-triggered attempts.
                     scope.launch {
-                        delay(RECONNECT_DELAY_MS)
+                        sleeper(RECONNECT_DELAY_MS)
                         attemptReconnect()
                     }
                 }
@@ -341,11 +439,16 @@ class EnclingTunnel(
         scope.launch {
             try {
                 if (_state.value !is VpnState.Reconnecting || lastConfig !== cfg) return@launch
-                if (TunnelConfigBuilder.isSessionExpired(cfg.expiresAt, System.currentTimeMillis())) {
-                    lastConfig = null
-                    clearPersistedSession()
+                if (TunnelConfigBuilder.isSessionExpired(cfg.expiresAt, clock())) {
+                    cancelLeaseWatchdog()
                     unregisterNetworkSwitchWatcher()
-                    _state.value = VpnState.Ready
+                    clearPersistedSession()
+                    lastConfig = null
+                    lastHandshakeEpochMs = 0L
+                    _state.value = SessionRecovery.stateFor(
+                        SessionRestorePolicy.CODE_SESSION_EXPIRED,
+                        tearDownTunnel()
+                    )
                     return@launch
                 }
                 val kp = getOrCreateKeyPair()
@@ -372,12 +475,11 @@ class EnclingTunnel(
                     lastHandshakeEpochMs = fresh
                     _state.value = VpnState.Connected(
                         region = activeRegion,
-                        connectedAtEpochMs = System.currentTimeMillis()
+                        connectedAtEpochMs = clock()
                     )
+                    startLeaseWatchdog(cfg.expiresAt)
                 } else {
-                    withContext(Dispatchers.IO) {
-                        runCatching { backend.setState(this@EnclingTunnel, Tunnel.State.DOWN, null) }
-                    }
+                    tearDownTunnel()
                     _state.value = VpnState.Reconnecting("Re-handshake failed; waiting for network")
                 }
             } finally {

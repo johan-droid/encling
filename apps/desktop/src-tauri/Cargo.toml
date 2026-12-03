@@ -24,4 +24,6 @@ windows-sys = { version = "0.59", features = [
   # so windows-sys 0.59 gates them behind Win32_System_IO. Without this feature the
   # cfg(windows) pipe client in src/main.rs fails to compile (E0432) on Windows.
   "Win32_System_IO",
+  # PeekNamedPipe deadline reads for the bounded IPC reply (W12).
+  "Win32_System_Pipes",
 ] }

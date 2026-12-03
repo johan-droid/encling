@@ -61,13 +61,15 @@ struct TunnelConfig {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HelperReply {
     ok: bool,
     state: String,
     last_handshake: Option<u64>,
     rx: Option<u64>,
     tx: Option<u64>,
+    /// Data-plane reachability reported by the helper (verified probe).
+    reachable: Option<bool>,
     error: Option<String>,
 }
 
@@ -79,18 +81,112 @@ struct PkceStart {
     port: u16,
 }
 
-fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, String> {
-    let token = load_helper_token()?;
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("token".to_string(), serde_json::Value::String(token));
+const MAX_IPC_FRAME_BYTES: usize = 64 * 1024;
+const MAX_ERROR_BYTES: usize = 4 * 1024;
+const IPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Exactly the commands the helper implements; anything else is rejected before
+/// it reaches the privileged side.
+const ALLOWED_COMMANDS: [&str; 4] = ["connect", "disconnect", "status", "set_killswitch"];
+/// Exactly the states the helper emits. Unknown states are a schema violation.
+const ALLOWED_STATES: [&str; 5] = [
+    "connected",
+    "connecting",
+    "disconnected",
+    "error",
+    "unauthorized",
+];
+
+/// Validates and encodes an IPC request (W12): fixed shape, allow-listed
+/// command, required connect config, and an absolute size cap.
+fn encode_helper_request(mut payload: serde_json::Value, token: &str) -> Result<Vec<u8>, String> {
+    let obj = payload
+        .as_object_mut()
+        .ok_or_else(|| "helper request must be a JSON object".to_string())?;
+    let command = obj
+        .get("cmd")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "helper request has no command".to_string())?
+        .to_string();
+    if !ALLOWED_COMMANDS.contains(&command.as_str()) {
+        return Err(format!("unknown helper command: {command}"));
     }
-    let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    if command == "connect" {
+        let config = obj
+            .get("config")
+            .ok_or_else(|| "connect request is missing its config".to_string())?;
+        let config = config
+            .as_object()
+            .ok_or_else(|| "connect config must be an object".to_string())?;
+        for field in [
+            "privateKey",
+            "address",
+            "dns",
+            "peerPublicKey",
+            "endpoint",
+            "allowedIps",
+            "keepalive",
+        ] {
+            if !config.contains_key(field) {
+                return Err(format!("connect config is missing {field}"));
+            }
+        }
+    }
+    if command == "set_killswitch" && !obj.get("on").map(|v| v.is_boolean()).unwrap_or(false) {
+        return Err("set_killswitch requires a boolean on field".to_string());
+    }
+    obj.insert(
+        "token".to_string(),
+        serde_json::Value::String(token.to_string()),
+    );
+    let bytes = serde_json::to_vec(&payload).map_err(|e| format!("cannot encode request: {e}"))?;
+    if bytes.len() > MAX_IPC_FRAME_BYTES {
+        return Err(format!(
+            "helper request exceeds {MAX_IPC_FRAME_BYTES} bytes"
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Validates the helper reply before the UI may trust it (W12): bounded size,
+/// exact schema, known state, and a bounded error string that is never echoed
+/// into a privileged context.
+fn validate_helper_reply(raw: &[u8]) -> Result<HelperReply, String> {
+    if raw.is_empty() || raw.len() > MAX_IPC_FRAME_BYTES {
+        return Err(format!(
+            "helper reply has an invalid length: {} bytes",
+            raw.len()
+        ));
+    }
+    let reply: HelperReply = serde_json::from_slice(raw)
+        .map_err(|e| format!("helper reply does not match the schema: {e}"))?;
+    if !ALLOWED_STATES.contains(&reply.state.as_str()) {
+        return Err(format!("unknown helper state: {}", reply.state));
+    }
+    if let Some(error) = &reply.error {
+        if error.len() > MAX_ERROR_BYTES {
+            return Err("helper error message exceeds the size limit".to_string());
+        }
+    }
+    Ok(reply)
+}
+
+fn send_helper_command(payload: serde_json::Value) -> Result<HelperReply, String> {
+    let token = load_helper_token()?;
+    let bytes = encode_helper_request(payload, &token)?;
     let len = u32::try_from(bytes.len()).map_err(|_| "payload too large".to_string())?;
 
     #[cfg(unix)]
     {
         let mut stream = UnixStream::connect(HELPER_SOCK)
             .map_err(|e| format!("failed to connect to {HELPER_SOCK}: {e}"))?;
+        // A helper that accepts the connection and then stalls must not hang the
+        // UI indefinitely (W12): bound every read and write.
+        stream
+            .set_read_timeout(Some(IPC_TIMEOUT))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(IPC_TIMEOUT))
+            .map_err(|e| e.to_string())?;
         stream
             .write_all(&len.to_be_bytes())
             .map_err(|e| e.to_string())?;
@@ -100,27 +196,84 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
         let mut len_buf = [0u8; 4];
         stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
         let reply_len = u32::from_be_bytes(len_buf) as usize;
+        if reply_len == 0 || reply_len > MAX_IPC_FRAME_BYTES {
+            return Err("invalid reply length from helper".to_string());
+        }
         let mut reply_buf = vec![0u8; reply_len];
         stream
             .read_exact(&mut reply_buf)
             .map_err(|e| e.to_string())?;
-        serde_json::from_slice(&reply_buf).map_err(|e| e.to_string())
+        validate_helper_reply(&reply_buf)
     }
 
     #[cfg(windows)]
     {
         use std::ptr::null_mut;
+        use std::time::Instant;
         use windows_sys::Win32::Foundation::{
-            CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+            CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{
             CreateFileW, ReadFile, WriteFile, FILE_SHARE_NONE, OPEN_EXISTING,
+            SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
         };
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        /// Bounded read: a helper that accepts the connection and never replies
+        /// cannot block the UI forever (W12).
+        fn read_exact_until(
+            handle: HANDLE,
+            buf: &mut [u8],
+            deadline: Instant,
+        ) -> Result<(), String> {
+            let mut offset = 0usize;
+            while offset < buf.len() {
+                if Instant::now() > deadline {
+                    return Err("helper request timed out".to_string());
+                }
+                let mut available = 0u32;
+                let ok = unsafe {
+                    PeekNamedPipe(
+                        handle,
+                        null_mut(),
+                        0,
+                        null_mut(),
+                        &mut available,
+                        null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err("failed reading from named pipe".to_string());
+                }
+                if available == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+                let want = ((buf.len() - offset) as u32).min(available);
+                let mut read = 0u32;
+                let ok = unsafe {
+                    ReadFile(
+                        handle,
+                        buf[offset..].as_mut_ptr(),
+                        want,
+                        &mut read,
+                        null_mut(),
+                    )
+                };
+                if ok == 0 || read == 0 {
+                    return Err("truncated reply from named pipe".to_string());
+                }
+                offset += read as usize;
+            }
+            Ok(())
+        }
 
         let pipe_wide: Vec<u16> = HELPER_PIPE
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
+        // Identify the caller for the helper instead of letting it impersonate
+        // arbitrary callers (W12 privilege boundary).
         let handle = unsafe {
             CreateFileW(
                 pipe_wide.as_ptr(),
@@ -128,7 +281,7 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
                 FILE_SHARE_NONE,
                 null_mut(),
                 OPEN_EXISTING,
-                0,
+                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 null_mut(),
             )
         };
@@ -156,42 +309,20 @@ fn send_helper_command(mut payload: serde_json::Value) -> Result<HelperReply, St
             return Err("failed writing request to named pipe".to_string());
         }
 
-        let mut len_buf = [0u8; 4];
-        let mut read = 0u32;
-        let got_len = unsafe { ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut()) }
-            != 0
-            && read == 4;
-        if !got_len {
-            unsafe { CloseHandle(handle) };
-            return Err("failed reading reply length from named pipe".to_string());
-        }
-
-        let reply_len = u32::from_be_bytes(len_buf) as usize;
-        if reply_len == 0 || reply_len > 64 * 1024 {
-            unsafe { CloseHandle(handle) };
-            return Err("invalid reply length from named pipe".to_string());
-        }
-        let mut reply_buf = vec![0u8; reply_len];
-        let mut offset = 0usize;
-        while offset < reply_len {
-            let mut chunk = 0u32;
-            let ok = unsafe {
-                ReadFile(
-                    handle,
-                    reply_buf[offset..].as_mut_ptr(),
-                    (reply_len - offset) as u32,
-                    &mut chunk,
-                    null_mut(),
-                )
-            } != 0;
-            if !ok || chunk == 0 {
-                unsafe { CloseHandle(handle) };
-                return Err("truncated reply from named pipe".to_string());
+        let deadline = Instant::now() + IPC_TIMEOUT;
+        let result = (|| -> Result<Vec<u8>, String> {
+            let mut len_buf = [0u8; 4];
+            read_exact_until(handle, &mut len_buf, deadline)?;
+            let reply_len = u32::from_be_bytes(len_buf) as usize;
+            if reply_len == 0 || reply_len > MAX_IPC_FRAME_BYTES {
+                return Err("invalid reply length from named pipe".to_string());
             }
-            offset += chunk as usize;
-        }
+            let mut reply_buf = vec![0u8; reply_len];
+            read_exact_until(handle, &mut reply_buf, deadline)?;
+            Ok(reply_buf)
+        })();
         unsafe { CloseHandle(handle) };
-        serde_json::from_slice(&reply_buf).map_err(|e| e.to_string())
+        validate_helper_reply(&result?)
     }
 }
 
@@ -356,5 +487,94 @@ mod windows_compile_guard {
             "windows-sys must enable Win32_System_IO or the cfg(windows) pipe client \
              fails to compile on Windows (E0432: unresolved imports ReadFile/WriteFile)"
         );
+    }
+}
+
+#[cfg(test)]
+mod ipc_schema {
+    //! W12: UI/helper IPC schema, size and command validation. These are pure
+    //! functions exercised on every platform; the Windows pipe transport that
+    //! uses them is covered by the `windows-latest` CI job.
+    use super::*;
+
+    #[test]
+    fn request_schema_allows_only_known_commands() {
+        for cmd in ["exec", "killswitch", "", "status "] {
+            let err = encode_helper_request(serde_json::json!({ "cmd": cmd }), "tok")
+                .expect_err("unknown command must be rejected");
+            assert!(err.contains("unknown helper command"), "{cmd}: {err}");
+        }
+        assert!(encode_helper_request(serde_json::json!({ "on": true }), "tok").is_err());
+
+        let bytes = encode_helper_request(serde_json::json!({ "cmd": "status" }), "tok")
+            .expect("status is allow-listed");
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["cmd"], "status");
+        assert_eq!(
+            value["token"], "tok",
+            "token must be injected, not caller-supplied"
+        );
+    }
+
+    #[test]
+    fn connect_requires_the_complete_config_schema() {
+        let err = encode_helper_request(serde_json::json!({ "cmd": "connect" }), "tok")
+            .expect_err("missing config");
+        assert!(err.contains("missing its config"), "{err}");
+
+        let mut config = serde_json::json!({
+            "privateKey": "k", "address": "10.8.0.2/32", "dns": "10.8.0.1",
+            "peerPublicKey": "p", "endpoint": "198.51.100.10:51820",
+            "allowedIps": ["0.0.0.0/0"], "keepalive": 25
+        });
+        assert!(encode_helper_request(
+            serde_json::json!({ "cmd": "connect", "config": config }),
+            "tok"
+        )
+        .is_ok());
+
+        config.as_object_mut().unwrap().remove("endpoint");
+        let err = encode_helper_request(
+            serde_json::json!({ "cmd": "connect", "config": config }),
+            "tok",
+        )
+        .expect_err("missing endpoint");
+        assert!(err.contains("missing endpoint"), "{err}");
+
+        let err = encode_helper_request(
+            serde_json::json!({ "cmd": "set_killswitch", "on": "yes" }),
+            "tok",
+        )
+        .expect_err("kill switch flag must be a boolean");
+        assert!(err.contains("boolean"), "{err}");
+    }
+
+    #[test]
+    fn reply_schema_rejects_unknown_fields_states_and_oversized_errors() {
+        let good =
+            br#"{"ok":true,"state":"connected","lastHandshake":42,"rx":1,"tx":2,"reachable":true}"#;
+        let reply = validate_helper_reply(good).expect("valid reply");
+        assert!(reply.ok);
+        assert_eq!(reply.state, "connected");
+        assert_eq!(reply.reachable, Some(true), "UI must see the probe result");
+
+        let extra = br#"{"ok":true,"state":"connected","spawned":"calc.exe"}"#;
+        let err = validate_helper_reply(extra).expect_err("unknown field must be rejected");
+        assert!(err.contains("schema"), "{err}");
+
+        let bad_state = br#"{"ok":true,"state":"pwned"}"#;
+        let err = validate_helper_reply(bad_state).expect_err("unknown state must be rejected");
+        assert!(err.contains("unknown helper state"), "{err}");
+
+        let huge = format!(
+            r#"{{"ok":false,"state":"error","error":"{}"}}"#,
+            "x".repeat(4097)
+        );
+        let err = validate_helper_reply(huge.as_bytes()).expect_err("oversized error");
+        assert!(err.contains("size limit"), "{err}");
+
+        let oversized = vec![b' '; MAX_IPC_FRAME_BYTES + 1];
+        assert!(validate_helper_reply(&oversized).is_err());
+        assert!(validate_helper_reply(b"").is_err());
     }
 }

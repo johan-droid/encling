@@ -82,3 +82,57 @@ Severity reflects demonstrated impact per the audit skill's anchors (confirmed r
 - The API exposes no `GET /v1/devices`, so the client cannot detect a device record deleted out-of-band; `createSession` failure is the only signal (matches UR-03 register item).
 - Keystore-encrypted store depends on Android Keystore availability; GCM decrypt failures are treated as "key missing" and regenerate (documented invalidation path). No user-authentication binding (`setUserAuthenticationRequired`) is used, so credential changes do not invalidate the master key — acceptable for a background-restorable VPN secret, noted for the threat model.
 - Live on-device verification (real handshake, network-switch behavior, boot restore, lockdown matrix) remains **BLOCKED** on Android SDK + emulator/device — same prerequisite set as §4.
+
+---
+
+# Addendum — Expired-session restoration defect (unified remediation campaign)
+
+**Baseline**: `main` @ `6b8a0f4ee7956e7e0e62b064b35be4cdde61ff0e`
+**Files**: `apps/android/app/src/main/java/app/encling/tunnel/SessionLease.kt` (new),
+`EnclingTunnel.kt`, `TunnelConfigBuilder.kt`, `apps/android/app/src/test/java/app/encling/SessionLeaseRestoreTest.kt` (new)
+
+## F-10 — A running tunnel was restored as `Connected` even with an expired lease — **High**
+
+- **Where**: `EnclingTunnel.restoreIfRunningOrRecover()` → `recoverIfTunnelUp()`.
+- **Root cause**: restore accepted *either* a running backend **or** a persisted lease, and the
+  persisted expiry was only implicitly checked (the earlier `isSessionExpired` check was applied on
+  `connect`, but the recovery path re-read the persisted config and established the watcher before
+  proving the lease was still valid). A stale lease with a stale handshake therefore produced a
+  truthful-looking `Connected` state, and the app kept a revoked session alive across process death
+  and reboot. Additionally the disconnect path cleared UI state even when the backend teardown failed.
+- **Fix** (all in production code, no mocks):
+  - `SessionRestorePolicy.decide(persisted, running, nowMs)` is a pure, fail-closed state machine:
+    absent → nothing, unparseable/missing expiry → `ClearLease`, expired → `ClearLease`,
+    unexpired but backend not running → `Recover`, unexpired + running + fresh handshake → `Restore`.
+    A stale handshake (`> MAX_HANDSHAKE_AGE_MS = 180_000`) can never restore `Connected`.
+  - `SessionRecovery.stateFor(decision)` maps the decision to the UI state, and
+    `disconnectState(backendDown, teardownFailed)` reports `Error` (recovery required) instead of a
+    false `Disconnected` when teardown failed.
+  - `SessionLeaseWatchdog` expires the lease while the app is alive and invokes a safe disconnect
+    callback; it is cancelled on every teardown.
+  - `EnclingTunnel` now injects `clock: () -> Long` and `sleeper: suspend (Long) -> Unit`, so tests
+    use a deterministic clock and never sleep. Restore now verifies the lease **before** trusting the
+    backend, tears down a backend that has no valid lease, and clears persisted state on
+    expired/malformed/missing leases.
+- **Regression tests** — `SessionLeaseRestoreTest.kt` (13 JVM tests) cover the nine required cases:
+  1. backend running + expired lease + stale handshake → never `Connected`;
+  2. backend running + expired lease + recent handshake → never `Connected`;
+  3. backend running + unexpired lease + valid handshake → restores `Connected`;
+  4. backend absent + expired lease → clears stale state;
+  5. malformed persisted expiry → fails closed;
+  6. missing lease → fails closed;
+  7. reboot/process death with expired lease → does not restore the tunnel;
+  8. lease expires while the app is active → safe disconnect (watchdog);
+  9. backend disconnect failure → truthful non-`Connected`/recovery-required state.
+
+## Verification status of this addendum
+
+| Check | Result |
+|---|---|
+| Source review of every changed call path | PASS |
+| JVM unit tests written (`SessionLeaseRestoreTest.kt`) | Present (13 `@Test`) |
+| `gradle testDebugUnitTest lintDebug` | **BLOCKED** — no JDK 17, Android SDK, Gradle or emulator/device on this host |
+| On-device `VpnService` lifecycle (reboot, process death, lease expiry, DNS, kill switch) | **BLOCKED** — requires a physical device or emulator |
+
+The `.github/workflows/android.yml` job (`ubuntu-latest`, Temurin 17, Gradle 8.10.2,
+`gradle testDebugUnitTest lintDebug`) is the authoritative execution path for these tests.

@@ -41,10 +41,17 @@ async function pollRealStatus() {
       setState("Error", reply.error || "Helper status failed");
       return;
     }
-    if (reply.state === "connected" && (reply.lastHandshake ?? 0) > 0) {
+    // W10/W12: the UI only claims Connected when the helper reports a fresh
+    // handshake AND a verified data-plane probe (reachable === true). A stale or
+    // unreachable tunnel degrades to Connecting instead of a false Connected.
+    if (
+      reply.state === "connected" &&
+      (reply.lastHandshake ?? 0) > 0 &&
+      reply.reachable === true
+    ) {
       metricData.textContent = `RX: ${reply.rx ?? 0} B | TX: ${reply.tx ?? 0} B`;
       setState("Connected");
-    } else if (reply.state === "connecting") {
+    } else if (reply.state === "connecting" || reply.state === "connected") {
       setState("Connecting");
     } else if (localStorage.getItem("accessToken")) {
       setState("Ready");

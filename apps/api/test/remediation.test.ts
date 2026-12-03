@@ -1,69 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 import { exportPKCS8, exportSPKI, generateKeyPair } from "jose";
 import app from "../src/index";
 import { accessToken, sha256Hex } from "../src/lib/jwt";
 import { allocateLeaseIp } from "../src/lib/ipam";
 import type { Env } from "../src/types";
-
-function createSqliteD1(): D1Database {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec("PRAGMA foreign_keys = ON;");
-
-  const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
-  for (const file of [
-    "0001_init.sql",
-    "0002_auth.sql",
-    "0003_security_remediation.sql",
-  ]) {
-    sqlite.exec(readFileSync(join(migrationsDir, file), "utf8"));
-  }
-
-  return {
-    prepare(sql: string) {
-      let args: unknown[] = [];
-      // Convert D1 positional ?1, ?2... to SQLite ?1, ?2... (supported directly by SQLite!).
-      const stmt = sqlite.prepare(sql);
-      return {
-        bind(...params: unknown[]) {
-          args = params;
-          return this;
-        },
-        async first<T>() {
-          const row = stmt.get(...(args as never[])) as T | undefined;
-          return row ?? null;
-        },
-        async all<T>() {
-          const results = stmt.all(...(args as never[])) as T[];
-          return { results, success: true, meta: {} };
-        },
-        async run() {
-          const info = stmt.run(...(args as never[]));
-          return { success: true, meta: info };
-        },
-      };
-    },
-    async batch(statements: Array<{ run(): Promise<unknown> }>) {
-      const results: unknown[] = [];
-      sqlite.exec("BEGIN IMMEDIATE");
-      try {
-        for (const s of statements) {
-          results.push(await s.run());
-        }
-        sqlite.exec("COMMIT");
-      } catch (err) {
-        sqlite.exec("ROLLBACK");
-        throw err;
-      }
-      return results;
-    },
-  } as unknown as D1Database;
-}
+import { createSqliteD1 } from "./harness";
 
 async function createTestEnv(quotaBytes = "21474836480"): Promise<{
   env: Env;

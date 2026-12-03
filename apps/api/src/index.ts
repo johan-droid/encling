@@ -8,6 +8,21 @@ import { adminRoutes } from "./routes/admin";
 
 const app = new Hono<AppContext>();
 
+const CORRELATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+// Correlation id for every request: callers may supply a well-formed id so an
+// external incident ticket can be tied to audit rows, otherwise one is generated
+// here. The value is never derived from credentials and is echoed back so the
+// operator can quote it without exposing secrets.
+app.use("*", async (c, next) => {
+  const incoming = c.req.header("X-Correlation-Id")?.trim();
+  const correlationId =
+    incoming && CORRELATION_ID_PATTERN.test(incoming) ? incoming : crypto.randomUUID();
+  c.set("correlationId", correlationId);
+  await next();
+  c.header("X-Correlation-Id", correlationId);
+});
+
 app.get("/health", async (c) => {
   if (!c.env?.DB) {
     return c.json({ ok: true });

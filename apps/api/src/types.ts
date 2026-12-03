@@ -15,6 +15,10 @@ export interface Env {
 export interface Variables {
   userId: string;
   deviceId?: string;
+  /** Verified administrator identity; only set by `requireAdmin`. */
+  adminId?: string;
+  /** Request correlation id echoed as `X-Correlation-Id` and stored with audit rows. */
+  correlationId: string;
 }
 
 export interface RateLimit {

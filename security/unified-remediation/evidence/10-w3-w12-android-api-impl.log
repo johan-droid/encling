@@ -1,0 +1,158 @@
+branch: security/remediation-w3-w12-android-api-audit
+base: 6b8a0f4ee7956e7e0e62b064b35be4cdde61ff0e (main / branch point)
+head: 6b8a0f4ee7956e7e0e62b064b35be4cdde61ff0e
+date: 2026-12-03T07:04:09Z
+=== helper-fmt ===
+EXIT(helper-fmt)=0
+=== helper-clippy ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+EXIT(helper-clippy)=0
+=== helper-clippy-windows-target ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+EXIT(helper-clippy-windows-target)=0
+=== helper-test ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/deps/encling_helper-a3707eaa179ab1e7)
+
+running 33 tests
+test tests::rejects_postup_hook_in_config_json ... ok
+test tests::roundtrips_length_prefixed_frames ... ok
+test tests::validates_clean_config_and_rejects_bad_endpoint ... ok
+test tests::regression_corrupt_helper_state_fails_closed_with_strict_killswitch ... ok
+test windows_policy::tests::w10_watchdog_never_reports_healthy_without_interface_and_fresh_handshake ... ok
+test windows_policy::tests::w11_uninstall_removes_only_encling_owned_state ... ok
+test windows_policy::tests::w12_reported_state_requires_fresh_handshake_and_healthy_probe ... ok
+test tests::regression_unauthorized_local_helper_request_rejected ... ok
+test windows_policy::tests::w12_ipc_rejects_oversized_malformed_unknown_and_extra_fields ... ok
+test windows_policy::tests::w3_tunnel_identity_is_consistent_across_install_uninstall_and_status ... ok
+test tests::regression_missing_state_disconnect_clears_orphaned_killswitch ... ok
+test windows_policy::tests::w4_parses_a_complete_snapshot_and_rejects_incomplete_ones ... ok
+test windows_policy::tests::w4_killswitch_never_weakens_to_allow_outbound_and_never_uses_allprofiles ... ok
+test tests::regression_status_reports_real_wg_handshake_and_traffic_counters ... ok
+test windows_policy::tests::w4_partial_apply_rolls_back_every_profile_it_touched ... ok
+test windows_policy::tests::w4_refuses_to_arm_when_a_profile_is_not_configured ... ok
+test windows_policy::tests::w4_restore_fails_closed_when_current_state_cannot_be_read ... ok
+test windows_policy::tests::w4_recovery_journal_round_trips_and_rejects_corruption ... ok
+test windows_policy::tests::w4_restore_verification_detects_failed_and_drifted_profiles ... ok
+test windows_policy::tests::w5_tokens_come_from_full_entropy_and_never_from_clock_or_pid ... ok
+test windows_policy::tests::w4_restore_restores_only_encling_owned_profiles ... ok
+test windows_policy::tests::w6_pipe_dacl_grants_only_system_admins_and_the_owner ... ok
+test windows_policy::tests::w7_acl_descriptors_have_no_inheritance_and_no_users_group ... ok
+test windows_policy::tests::w7_error_and_log_args_never_contain_keys_or_tokens ... ok
+test windows_policy::tests::w7_sddl_verification_accepts_only_protected_owner_only_dacls ... ok
+test windows_policy::tests::w8_install_plan_keeps_the_config_durable_and_registers_boot_recovery ... ok
+test windows_policy::tests::w9_dns_is_configured_per_family_and_ipv6_leaks_are_blocked ... ok
+test windows_policy::tests::w9_teardown_restores_dhcp_dns_and_removes_ipv6_blocks ... ok
+test tests::regression_connect_stores_resolver_and_disconnect_clears_it ... ok
+test tests::regression_partial_network_config_failure_rolls_back_and_cleans_key ... ok
+test tests::regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably ... ok
+test tests::regression_killswitch_nft_and_persistence_across_helper_restart ... ok
+test tests::regression_reachable_requires_fresh_handshake_and_probe ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+EXIT(helper-test)=0
+=== helper-check-windows-target ===
+    Checking encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.13s
+EXIT(helper-check-windows-target)=0
+=== helper-release ===
+   Compiling encling-helper v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/helper)
+    Finished `release` profile [optimized] target(s) in 1.80s
+EXIT(helper-release)=0
+=== tauri-fmt ===
+EXIT(tauri-fmt)=0
+=== tauri-clippy ===
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.83s
+EXIT(tauri-clippy)=0
+=== tauri-test ===
+   Compiling encling-desktop v0.1.0 (/home/ashutoshsahoo/Downloads/Encling /encling/apps/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.49s
+     Running unittests src/main.rs (target/debug/deps/encling_desktop-1a9c3ef9d115410b)
+
+running 4 tests
+test ipc_schema::connect_requires_the_complete_config_schema ... ok
+test windows_compile_guard::windows_sys_feature_win32_system_io_is_declared ... ok
+test ipc_schema::request_schema_allows_only_known_commands ... ok
+test ipc_schema::reply_schema_rejects_unknown_fields_states_and_oversized_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT(tauri-test)=0
+=== api-typecheck ===
+
+> encling-api@0.1.0 typecheck
+> tsc --noEmit
+
+EXIT(api-typecheck)=0
+=== api-test ===
+
+> encling-api@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /home/ashutoshsahoo/Downloads/Encling /encling/apps/api
+
+ ✓ test/core.test.ts (3 tests) 14ms
+ ✓ test/security.test.ts (3 tests) 41ms
+ ✓ test/infra.test.ts (3 tests) 56ms
+stderr | test/audit.test.ts > API administrator identity, audit attribution & authorization > rolls back the state change when the audit transaction fails
+Error: simulated failure
+    at Object.run (/home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/harness.ts:57:29)
+    at Object.batch (/home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/harness.ts:67:32)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/routes/admin.ts:128:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/lib/admin.ts:86:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/src/index.ts:22:3
+    at dispatch (file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/compose.js:35:11)
+    at file:///home/ashutoshsahoo/Downloads/Encling%20/encling/apps/api/node_modules/hono/dist/hono-base.js:286:21
+    at /home/ashutoshsahoo/Downloads/Encling /encling/apps/api/test/audit.test.ts:185:17 {
+  code: 'ERR_SQLITE_ERROR',
+  errcode: 1811,
+  errstr: 'constraint failed'
+}
+
+ ✓ test/remediation.test.ts (6 tests) 77ms
+ ✓ test/audit.test.ts (9 tests) 85ms
+
+ Test Files  5 passed (5)
+      Tests  24 passed (24)
+   Start at  12:34:17
+   Duration  757ms (transform 284ms, setup 0ms, collect 1.08s, tests 274ms, environment 1ms, prepare 595ms)
+
+EXIT(api-test)=0
+=== api-audit ===
+found 0 vulnerabilities
+EXIT(api-audit)=0
+=== infra-templates ===
+1. Checking shell script syntax...
+2. Checking nftables template rendering (dynamic interface substitution)...
+3. Checking systemd service hardening & boot ordering...
+4. Checking git-tracked files for leaked private keys or secrets...
+All static infra checks passed.
+EXIT(infra-templates)=0
+=== diff-check ===
+EXIT(diff-check)=0
+=== secret-scan ===
+./apps/api/.wrangler/tmp/dev-7oUTqv/index.js.map
+./apps/api/.wrangler/tmp/dev-7oUTqv/index.js
+./apps/api/.dev.vars
+EXIT(secret-scan)=0
+
+=== tracked-secret-scan ===
+git grep -IlE 'BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY|AGE-SECRET-KEY' -- .   -> NO_PRIVATE_KEYS_OR_TOKENS_FOUND
+git grep -IlE 'ghp_[A-Za-z0-9]{20,}|sk_live_|AKIA[0-9A-Z]{16}' -- .     -> NO_API_TOKENS_FOUND
+apps/api/.dev.vars -> .gitignore:3 (ignored, untracked; not committed)
+EXIT(tracked-secret-scan)=0
+
+=== summary ===
+helper: fmt PASS, clippy (linux) PASS, clippy (x86_64-pc-windows-gnu) PASS,
+        cargo test 33 passed, windows-target check PASS, release build PASS
+src-tauri: fmt PASS, clippy PASS, cargo test 4 passed
+api: typecheck PASS, 5 files / 24 tests passed, npm audit 0 vulnerabilities
+infra/test-infra-templates.sh PASS
+git diff --check PASS
+windows-runtime execution of the new Windows-only helper tests: NOT RUN on this Linux host
+android gradle testDebugUnitTest: NOT RUN (no JDK/Gradle/Android SDK on host)

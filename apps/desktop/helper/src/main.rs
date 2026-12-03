@@ -1,6 +1,12 @@
+#[cfg(windows)]
+mod windows_os;
+mod windows_policy;
+
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Read, Write};
+#[cfg(not(windows))]
+use std::io::Read;
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,9 +19,13 @@ use std::os::unix::io::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
+#[cfg(not(windows))]
 const MAX_FRAME_BYTES: usize = 64 * 1024;
+#[cfg(not(windows))]
 const WG_IFACE: &str = "encling0";
+#[cfg(not(windows))]
 const WG_FWMARK: &str = "51820";
+#[cfg(not(windows))]
 const WG_TABLE: &str = "51820";
 
 #[cfg(unix)]
@@ -24,19 +34,27 @@ const SOCKET_PATH: &str = "/run/encling.sock";
 const TOKEN_PATH: &str = "/run/encling-helper.token";
 #[cfg(unix)]
 const STATE_PATH: &str = "/var/lib/encling/helper-state.json";
-#[cfg(windows)]
-const PIPE_NAME: &str = r"\\.\pipe\encling";
-#[cfg(windows)]
-const TOKEN_PATH: &str = r"C:\ProgramData\Encling\helper.token";
-#[cfg(windows)]
-const STATE_PATH: &str = r"C:\ProgramData\Encling\helper-state.json";
+
+fn default_state_path() -> PathBuf {
+    #[cfg(windows)]
+    let path = windows_os::state_path();
+    #[cfg(not(windows))]
+    let path = PathBuf::from(STATE_PATH);
+    path
+}
 
 fn resolve_state_path() -> PathBuf {
     std::env::var("ENCLING_HELPER_STATE_PATH")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(STATE_PATH))
+        .unwrap_or_else(default_state_path)
+}
+
+/// Identity of the account allowed to talk to the privileged IPC endpoint.
+#[cfg(windows)]
+fn helper_owner_sid() -> Result<String, String> {
+    windows_os::allowed_client_sid().or_else(|_| windows_os::current_user_sid())
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,22 +120,15 @@ impl HelperReply {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq, Eq)]
-struct WindowsFirewallPolicies {
-    domain: String,
-    private_profile: String,
-    public_profile: String,
-}
-
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 struct PersistedHelperState {
     killswitch: bool,
+    #[serde(default)]
+    connected: bool,
     active_endpoint: Option<String>,
     active_tunnel_ip: Option<String>,
     #[serde(default)]
     active_dns: Option<String>,
-    #[serde(default)]
-    prior_win_policies: Option<WindowsFirewallPolicies>,
 }
 
 struct HelperState {
@@ -126,7 +137,6 @@ struct HelperState {
     active_endpoint: Option<String>,
     active_tunnel_ip: Option<String>,
     active_dns: Option<String>,
-    prior_win_policies: Option<WindowsFirewallPolicies>,
     auth_token: String,
     state_path: PathBuf,
     #[cfg(unix)]
@@ -141,7 +151,6 @@ impl HelperState {
             active_endpoint: None,
             active_tunnel_ip: None,
             active_dns: None,
-            prior_win_policies: None,
             auth_token,
             state_path,
             #[cfg(unix)]
@@ -154,15 +163,30 @@ impl HelperState {
     fn persist(&self) {
         let persisted = PersistedHelperState {
             killswitch: self.killswitch,
+            connected: self.connected,
             active_endpoint: self.active_endpoint.clone(),
             active_tunnel_ip: self.active_tunnel_ip.clone(),
             active_dns: self.active_dns.clone(),
-            prior_win_policies: self.prior_win_policies.clone(),
         };
         if let Some(parent) = self.state_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(json) = serde_json::to_vec(&persisted) {
+        let Ok(json) = serde_json::to_vec(&persisted) else {
+            return;
+        };
+        #[cfg(windows)]
+        {
+            // Durable, ACL-restricted, atomic replacement (no world-readable
+            // inherited DACL on %ProgramData%).
+            if let Err(err) = windows_os::persist_state(&self.state_path, &json) {
+                eprintln!(
+                    "failed to persist helper state: {}",
+                    windows_policy::redact_message(&err)
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        {
             let tmp = self.state_path.with_extension("tmp");
             #[cfg(unix)]
             let write_ok = fs::OpenOptions::new()
@@ -216,7 +240,12 @@ impl NetRunner for SystemNetRunner {
             .map_err(|e| format!("failed waiting on {program}: {e}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("{program} {:?} failed: {}", args, stderr.trim()));
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            return Err(format!(
+                "{} failed: {}",
+                windows_policy::redact_args(program, &args),
+                windows_policy::redact_message(stderr.trim())
+            ));
         }
         Ok(())
     }
@@ -228,7 +257,12 @@ impl NetRunner for SystemNetRunner {
             .map_err(|e| format!("failed to run {program}: {e}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("{program} {:?} failed: {}", args, stderr.trim()));
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            return Err(format!(
+                "{} failed: {}",
+                windows_policy::redact_args(program, &args),
+                windows_policy::redact_message(stderr.trim())
+            ));
         }
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
@@ -236,11 +270,13 @@ impl NetRunner for SystemNetRunner {
 
 /// RAII temporary secret/config file with restricted permissions.
 /// Overwrites file bytes with zeros and unlinks on Drop.
+#[cfg(not(windows))]
 struct TempSecretFile {
     path: PathBuf,
     byte_len: usize,
 }
 
+#[cfg(not(windows))]
 impl TempSecretFile {
     fn create_in(
         dir: &Path,
@@ -281,6 +317,7 @@ impl TempSecretFile {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for TempSecretFile {
     fn drop(&mut self) {
         if let Ok(mut file) = fs::OpenOptions::new().write(true).open(&self.path) {
@@ -350,13 +387,29 @@ fn validate_endpoint(ep: &str) -> Result<(IpAddr, u16), String> {
     Ok((ip, port))
 }
 
+fn parse_dns_servers(raw: &str) -> Result<Vec<IpAddr>, String> {
+    let mut servers = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let ip: IpAddr = trimmed
+            .parse()
+            .map_err(|_| format!("invalid DNS IP: {trimmed}"))?;
+        servers.push(ip);
+    }
+    if servers.is_empty() {
+        return Err("dns cannot be empty".to_string());
+    }
+    Ok(servers)
+}
+
 fn validate_config(cfg: &TunnelConfig) -> Result<(), String> {
     validate_wg_key(&cfg.private_key)?;
     validate_wg_key(&cfg.peer_public_key)?;
     validate_cidr(&cfg.address)?;
-    cfg.dns
-        .parse::<IpAddr>()
-        .map_err(|_| "invalid DNS IP".to_string())?;
+    parse_dns_servers(&cfg.dns)?;
     if cfg.allowed_ips.is_empty() {
         return Err("allowedIps cannot be empty".to_string());
     }
@@ -437,6 +490,7 @@ fn compute_reachable(handshake_connected: bool, probe: Option<bool>) -> Option<b
     }
 }
 
+#[cfg(not(windows))]
 fn cleanup_linux_networking(runner: &dyn NetRunner) {
     let _ = runner.run("resolvectl", &["revert", WG_IFACE], None);
     let _ = runner.run(
@@ -471,6 +525,7 @@ fn cleanup_linux_networking(runner: &dyn NetRunner) {
     let _ = runner.run("ip", &["link", "del", WG_IFACE], None);
 }
 
+#[cfg(not(windows))]
 fn apply_connect_linux(
     runner: &dyn NetRunner,
     key_dir: &Path,
@@ -609,98 +664,62 @@ fn apply_connect_linux(
     Ok(())
 }
 
-fn build_windows_wg_conf(cfg: &TunnelConfig) -> String {
-    // Strictly structured WireGuard config; never emit PreUp/PostUp/PreDown/PostDown.
-    let mut addresses = vec![cfg.address.clone()];
-    if cfg.allowed_ips.iter().any(|ip| ip == "::/0") {
-        if let Some(octet) = cfg
-            .address
-            .split('/')
-            .next()
-            .and_then(|ip| ip.split('.').nth(3))
-            .and_then(|o| o.parse::<u8>().ok())
-            .filter(|&o| (2..=254).contains(&o))
-        {
-            addresses.push(format!("fd00:10:8::{octet}/128"));
-        }
-    }
-    format!(
-        "[Interface]\nPrivateKey = {}\nAddress = {}\nDNS = {}\n\n[Peer]\nPublicKey = {}\nEndpoint = {}\nAllowedIPs = {}\nPersistentKeepalive = {}\n",
-        cfg.private_key,
-        addresses.join(", "),
-        cfg.dns,
-        cfg.peer_public_key,
-        cfg.endpoint,
-        cfg.allowed_ips.join(", "),
-        cfg.keepalive
-    )
-}
-
-#[allow(dead_code)]
+#[cfg(windows)]
 fn apply_connect_windows(
     runner: &dyn NetRunner,
-    key_dir: &Path,
+    _key_dir: &Path,
     cfg: &TunnelConfig,
     state: &mut HelperState,
 ) -> Result<(), String> {
-    let conf_text = build_windows_wg_conf(cfg);
-    let conf_file = TempSecretFile::create_in(key_dir, WG_IFACE, "conf", &conf_text)?;
-    let conf_path = conf_file.path_str()?;
+    let owner_sid = helper_owner_sid()?;
 
-    let _ = runner.run(
-        "wireguard.exe",
-        &["/uninstalltunnelservice", WG_IFACE],
-        None,
-    );
+    // Strictly structured config (no PreUp/PostUp hooks). IPv6 AllowedIPs are
+    // dropped because this release's Windows data plane is IPv4-only; the
+    // network plan then blocks IPv6 egress explicitly instead of leaking it.
+    let conf_text = windows_os::build_tunnel_conf(
+        &cfg.private_key,
+        &cfg.address,
+        &cfg.dns,
+        &cfg.peer_public_key,
+        &cfg.endpoint,
+        &cfg.allowed_ips,
+        cfg.keepalive,
+    )?;
+
+    // Durable, ACL-hardened config at a stable service-owned path, written
+    // atomically BEFORE the tunnel service exists, so the auto-start service can
+    // always re-read it after a reboot (W3/W8).
+    windows_os::write_tunnel_conf(&conf_text, &owner_sid)?;
+
     let tunnel_ip = cfg.address.split('/').next().unwrap_or("").to_string();
+    let dns_servers = parse_dns_servers(&cfg.dns)?;
+
+    // Fail-closed ordering: police DNS/IPv6 before the interface exists, arm the
+    // kill switch, and only then install the tunnel service.
+    let network = windows_os::apply_network(
+        runner,
+        &windows_policy::NetConfigView {
+            address: cfg.address.clone(),
+            dns_servers,
+            allowed_ips: cfg.allowed_ips.clone(),
+        },
+    )?;
 
     if state.killswitch {
-        apply_killswitch_rules_windows(runner, Some(&cfg.endpoint), Some(&tunnel_ip), state)?;
+        arm_windows_killswitch(runner, Some(&cfg.endpoint), Some(&tunnel_ip), state)?;
     }
 
-    let setup_res = (|| -> Result<(), String> {
-        runner.run("wireguard.exe", &["/installtunnelservice", conf_path], None)?;
-        runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv4",
-                "set",
-                "dnsservers",
-                &format!("name={WG_IFACE}"),
-                "static",
-                &cfg.dns,
-                "register=none",
-                "validate=no",
-            ],
-            None,
-        )?;
-        // Disable IPv6 router discovery on tunnel and block IPv6 outbound via firewall.
-        runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv6",
-                "set",
-                "interface",
-                WG_IFACE,
-                "routerdiscovery=disabled",
-            ],
-            None,
-        )?;
+    let setup = (|| -> Result<(), String> {
+        windows_os::uninstall_tunnel(runner)?;
+        windows_os::install_tunnel(runner)?;
         Ok(())
     })();
 
-    drop(conf_file);
-
-    if let Err(err) = setup_res {
-        let _ = runner.run(
-            "wireguard.exe",
-            &["/uninstalltunnelservice", WG_IFACE],
-            None,
-        );
+    if let Err(err) = setup {
+        let _ = windows_os::uninstall_tunnel(runner);
+        windows_os::teardown_network(runner);
         if state.killswitch {
-            let _ = apply_killswitch_rules_windows(runner, None, None, state);
+            let _ = disarm_windows_killswitch(runner, state);
         }
         state.connected = false;
         state.active_endpoint = None;
@@ -710,11 +729,70 @@ fn apply_connect_windows(
         return Err(err);
     }
 
+    WATCHDOG_TRIPPED.store(false, std::sync::atomic::Ordering::SeqCst);
     state.connected = true;
     state.active_endpoint = Some(cfg.endpoint.clone());
     state.active_tunnel_ip = Some(tunnel_ip);
     state.active_dns = Some(cfg.dns.clone());
     state.persist();
+    eprintln!(
+        "encling0 tunnel installed; IPv6 data plane {}",
+        if network.ipv6_blocked {
+            "blocked (unsupported in this release)"
+        } else {
+            "enabled"
+        }
+    );
+    Ok(())
+}
+
+/// Captures the complete pre-existing firewall state and arms Encling rules as a
+/// transaction. Never re-snapshots an already-armed firewall: that would replace
+/// the original baseline with Encling's own policy.
+#[cfg(windows)]
+fn arm_windows_killswitch(
+    runner: &dyn NetRunner,
+    endpoint: Option<&str>,
+    tunnel_ip: Option<&str>,
+    state: &mut HelperState,
+) -> Result<(), String> {
+    let owner_sid = helper_owner_sid()?;
+    if !windows_os::journal_exists() {
+        let snapshot = windows_os::capture_firewall(runner)?;
+        windows_os::arm_killswitch(runner, &snapshot, endpoint, tunnel_ip, &owner_sid)?;
+    }
+    state.killswitch = true;
+    state.persist();
+    Ok(())
+}
+
+/// Removes only Encling-owned rules and restores only profiles Encling still
+/// owns; a failed or unverifiable restore keeps the recovery journal and is
+/// surfaced as an error rather than reported as success.
+#[cfg(windows)]
+fn disarm_windows_killswitch(
+    runner: &dyn NetRunner,
+    state: &mut HelperState,
+) -> Result<windows_policy::KillswitchRestore, String> {
+    let owner_sid = helper_owner_sid()?;
+    let restore = windows_os::disarm_killswitch(runner, &owner_sid)?;
+    state.killswitch = false;
+    Ok(restore)
+}
+
+/// Fail closed right now: ensure the kill switch is armed even if the persisted
+/// state never asked for it (used by the watchdog on tunnel loss).
+#[cfg(windows)]
+fn force_fail_closed(
+    runner: &dyn NetRunner,
+    endpoint: Option<&str>,
+    tunnel_ip: Option<&str>,
+) -> Result<(), String> {
+    let owner_sid = helper_owner_sid()?;
+    if !windows_os::journal_exists() {
+        let snapshot = windows_os::capture_firewall(runner)?;
+        windows_os::arm_killswitch(runner, &snapshot, endpoint, tunnel_ip, &owner_sid)?;
+    }
     Ok(())
 }
 
@@ -728,7 +806,7 @@ fn apply_connect(
 
     #[cfg(target_os = "windows")]
     {
-        return apply_connect_windows(runner, key_dir, cfg, state);
+        apply_connect_windows(runner, key_dir, cfg, state)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -739,16 +817,12 @@ fn apply_connect(
 fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let wg_res = runner.run(
-            "wireguard.exe",
-            &["/uninstalltunnelservice", WG_IFACE],
-            None,
-        );
-        let ks_res = if state.killswitch {
-            remove_killswitch_rules_windows(runner, state)
-        } else {
-            Ok(())
-        };
+        let wg_res = windows_os::uninstall_tunnel(runner);
+        windows_os::teardown_network(runner);
+        // Always attempt cleanup: a missing state file must not strand Encling
+        // firewall rules. The restore is verified before the journal is dropped.
+        let ks_res = disarm_windows_killswitch(runner, state);
+        WATCHDOG_TRIPPED.store(false, std::sync::atomic::Ordering::SeqCst);
         state.connected = false;
         state.killswitch = false;
         state.active_endpoint = None;
@@ -756,7 +830,15 @@ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(
         state.active_dns = None;
         state.persist();
         wg_res?;
-        return ks_res;
+        let restore = ks_res?;
+        if !restore.skipped_profiles.is_empty() {
+            // Profiles changed by the operator/GPO are intentionally left alone.
+            eprintln!(
+                "firewall profiles left unchanged (no longer Encling-owned): {:?}",
+                restore.skipped_profiles
+            );
+        }
+        Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -775,6 +857,7 @@ fn apply_disconnect(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(
     }
 }
 
+#[cfg(not(windows))]
 fn apply_killswitch_rules_linux(
     runner: &dyn NetRunner,
     endpoint: Option<&str>,
@@ -797,255 +880,119 @@ fn apply_killswitch_rules_linux(
     runner.run("nft", &["-f", "-"], Some(rules.as_bytes()))
 }
 
+#[cfg(not(windows))]
 fn remove_killswitch_rules_linux(runner: &dyn NetRunner) -> Result<(), String> {
     // Atomic idempotent delete.
     let rules = "table inet encling_ks\ndelete table inet encling_ks\n";
     runner.run("nft", &["-f", "-"], Some(rules.as_bytes()))
 }
 
-#[allow(dead_code)]
-fn parse_netsh_policies(output: &str) -> Option<WindowsFirewallPolicies> {
-    let mut current_profile = "";
-    let mut domain = None;
-    let mut private_profile = None;
-    let mut public_profile = None;
+#[cfg(windows)]
+fn command_name(command: &HelperCommand) -> &'static str {
+    match command {
+        HelperCommand::Connect { .. } => "connect",
+        HelperCommand::Disconnect => "disconnect",
+        HelperCommand::Status => "status",
+        HelperCommand::SetKillswitch { .. } => "set_killswitch",
+    }
+}
 
-    for raw in output.lines() {
-        let line = raw.trim();
-        if line.starts_with("Domain Profile Settings") {
-            current_profile = "domain";
-        } else if line.starts_with("Private Profile Settings") {
-            current_profile = "private";
-        } else if line.starts_with("Public Profile Settings") {
-            current_profile = "public";
-        } else if line.starts_with("Firewall Policy") {
-            let policy = line.split_whitespace().last()?.to_string();
-            let normalized = policy.to_ascii_lowercase();
-            if !normalized.contains(',') {
+/// True when the watchdog has already enforced fail-closed for this session.
+#[cfg(windows)]
+static WATCHDOG_TRIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Service-side watchdog: a service process that merely exists is not a tunnel.
+/// It requires an interface and a recent handshake, re-arms the fail-closed
+/// firewall on degradation, and on hard failure tears the tunnel down before the
+/// status path can report "disconnected".
+#[cfg(windows)]
+fn spawn_windows_watchdog() {
+    std::thread::spawn(|| {
+        use std::sync::atomic::Ordering;
+        use windows_policy::{TunnelObservation, WatchdogState, WatchdogVerdict};
+
+        let runner = SystemNetRunner;
+        let mut watchdog = WatchdogState::default();
+
+        loop {
+            std::thread::sleep(Duration::from_secs(windows_policy::WATCHDOG_INTERVAL_SECS));
+
+            let Ok(raw) = fs::read_to_string(resolve_state_path()) else {
+                continue;
+            };
+            let Ok(persisted) = serde_json::from_str::<PersistedHelperState>(&raw) else {
+                // Corrupt state: keep whatever enforcement exists and arm if possible.
+                let _ = force_fail_closed(&runner, None, None);
+                continue;
+            };
+            if !persisted.connected && !persisted.killswitch {
                 continue;
             }
-            match current_profile {
-                "domain" => domain = Some(normalized),
-                "private" => private_profile = Some(normalized),
-                "public" => public_profile = Some(normalized),
-                _ => {}
+
+            let dump = runner.output("wg.exe", &["show", windows_policy::TUNNEL_NAME, "dump"]);
+            let (interface_present, last_handshake) = match dump {
+                Ok(dump) => match parse_wg_status_dump(&dump, unix_now_secs()) {
+                    Some(snap) => (true, Some(snap.last_handshake)),
+                    None => (true, None),
+                },
+                Err(_) => (false, None),
+            };
+            let resolver_reachable = persisted
+                .active_dns
+                .as_deref()
+                .and_then(|d| d.parse::<IpAddr>().ok())
+                .and_then(|ip| probe_tunnel_resolver(Some(ip)));
+
+            // "Service process exists" is not evidence of a tunnel: the service
+            // state and the interface/handshake are checked independently.
+            let service_running = windows_os::output_cmd(
+                &runner,
+                &windows_policy::plan_service_query(&windows_policy::tunnel_service_name()),
+            )
+            .map(|out| out.to_ascii_uppercase().contains("RUNNING"))
+            .unwrap_or(false);
+
+            let observation = TunnelObservation {
+                service_running,
+                interface_present,
+                last_handshake,
+                resolver_reachable,
+                now: unix_now_secs(),
+            };
+
+            let verdict = windows_policy::watchdog_evaluate(&mut watchdog, &observation);
+            if verdict != WatchdogVerdict::Healthy {
+                eprintln!(
+                    "watchdog verdict {:?} (unhealthy checks {})",
+                    verdict,
+                    watchdog.unhealthy_checks()
+                );
+            }
+            match verdict {
+                WatchdogVerdict::Healthy => {}
+                WatchdogVerdict::Degraded => {
+                    // Tunnel up but the data plane is unproven: keep traffic blocked.
+                    let _ = force_fail_closed(
+                        &runner,
+                        persisted.active_endpoint.as_deref(),
+                        persisted.active_tunnel_ip.as_deref(),
+                    );
+                }
+                WatchdogVerdict::FailClosed => {
+                    // Firewall first, then stop the tunnel, then let the status path
+                    // report disconnected on the next request.
+                    let _ = force_fail_closed(
+                        &runner,
+                        persisted.active_endpoint.as_deref(),
+                        persisted.active_tunnel_ip.as_deref(),
+                    );
+                    let _ = windows_os::uninstall_tunnel(&runner);
+                    windows_os::teardown_network(&runner);
+                    WATCHDOG_TRIPPED.store(true, Ordering::SeqCst);
+                }
             }
         }
-    }
-
-    Some(WindowsFirewallPolicies {
-        domain: domain?,
-        private_profile: private_profile?,
-        public_profile: public_profile?,
-    })
-}
-
-#[allow(dead_code)]
-fn apply_killswitch_rules_windows(
-    runner: &dyn NetRunner,
-    endpoint: Option<&str>,
-    tunnel_ip: Option<&str>,
-    state: &mut HelperState,
-) -> Result<(), String> {
-    if state.prior_win_policies.is_none() {
-        if let Ok(out) = runner.output("netsh", &["advfirewall", "show", "allprofiles"]) {
-            if let Some(parsed) = parse_netsh_policies(&out) {
-                state.prior_win_policies = Some(parsed);
-            }
-        }
-    }
-
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowLoopback",
-        ],
-        None,
-    );
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowEndpoint",
-        ],
-        None,
-    );
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowTunnel",
-        ],
-        None,
-    );
-
-    let setup_res = (|| -> Result<(), String> {
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "set",
-                "allprofiles",
-                "firewallpolicy",
-                "blockinbound,blockoutbound",
-            ],
-            None,
-        )?;
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                "name=EnclingKillSwitch_AllowLoopback",
-                "dir=out",
-                "action=allow",
-                "remoteip=127.0.0.0/8,::1",
-            ],
-            None,
-        )?;
-        if let Some(ep_str) = endpoint {
-            let (ep_ip, ep_port) = validate_endpoint(ep_str)?;
-            runner.run(
-                "netsh",
-                &[
-                    "advfirewall",
-                    "firewall",
-                    "add",
-                    "rule",
-                    "name=EnclingKillSwitch_AllowEndpoint",
-                    "dir=out",
-                    "action=allow",
-                    "protocol=UDP",
-                    &format!("remoteip={ep_ip}"),
-                    &format!("remoteport={ep_port}"),
-                ],
-                None,
-            )?;
-        }
-        if let Some(tun_ip) = tunnel_ip.filter(|s| !s.is_empty()) {
-            runner.run(
-                "netsh",
-                &[
-                    "advfirewall",
-                    "firewall",
-                    "add",
-                    "rule",
-                    "name=EnclingKillSwitch_AllowTunnel",
-                    "dir=out",
-                    "action=allow",
-                    &format!("localip={tun_ip}"),
-                ],
-                None,
-            )?;
-        }
-        Ok(())
-    })();
-
-    if let Err(err) = setup_res {
-        let _ = remove_killswitch_rules_windows(runner, state);
-        return Err(err);
-    }
-    Ok(())
-}
-
-#[allow(dead_code)]
-fn remove_killswitch_rules_windows(
-    runner: &dyn NetRunner,
-    state: &mut HelperState,
-) -> Result<(), String> {
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowLoopback",
-        ],
-        None,
-    );
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowEndpoint",
-        ],
-        None,
-    );
-    let _ = runner.run(
-        "netsh",
-        &[
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            "name=EnclingKillSwitch_AllowTunnel",
-        ],
-        None,
-    );
-
-    if let Some(prior) = state.prior_win_policies.take() {
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "set",
-                "domainprofile",
-                "firewallpolicy",
-                &prior.domain,
-            ],
-            None,
-        )?;
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "set",
-                "privateprofile",
-                "firewallpolicy",
-                &prior.private_profile,
-            ],
-            None,
-        )?;
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "set",
-                "publicprofile",
-                "firewallpolicy",
-                &prior.public_profile,
-            ],
-            None,
-        )
-    } else {
-        runner.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "set",
-                "allprofiles",
-                "firewallpolicy",
-                "blockinbound,allowoutbound",
-            ],
-            None,
-        )
-    }
+    });
 }
 
 type ReachabilityProbe<'a> = &'a dyn Fn(Option<IpAddr>) -> Option<bool>;
@@ -1055,31 +1002,40 @@ fn query_real_status(
     state: &mut HelperState,
     prober: ReachabilityProbe,
 ) -> HelperReply {
-    #[cfg(target_os = "windows")]
-    let wg_bin = "wg.exe";
-    #[cfg(not(target_os = "windows"))]
-    let wg_bin = "wg";
+    #[cfg(windows)]
+    if WATCHDOG_TRIPPED.load(std::sync::atomic::Ordering::SeqCst) {
+        // The watchdog already armed the fail-closed firewall and stopped the
+        // tunnel; never report a stale Connected state after that.
+        state.connected = false;
+        state.connected = false;
+        state.persist();
+        return HelperReply::basic(true, "disconnected");
+    }
 
     let probe_target: Option<IpAddr> = state
         .active_dns
         .as_deref()
         .and_then(|d| d.parse::<IpAddr>().ok());
 
-    match runner.output(wg_bin, &["show", WG_IFACE, "dump"]) {
+    #[cfg(windows)]
+    let status_result = windows_os::output_cmd(runner, &windows_policy::plan_status_query());
+    #[cfg(not(windows))]
+    let status_result = runner.output("wg", &["show", WG_IFACE, "dump"]);
+
+    match status_result {
         Ok(dump) => match parse_wg_status_dump(&dump, unix_now_secs()) {
             Some(snap) => {
                 state.connected = snap.connected;
+                let reachable = compute_reachable(snap.connected, prober(probe_target));
                 HelperReply {
                     ok: true,
-                    state: if snap.connected {
-                        "connected".to_string()
-                    } else {
-                        "connecting".to_string()
-                    },
+                    // A stale handshake or failed probe can never be reported as
+                    // connected (single source of truth for UI state).
+                    state: windows_policy::reported_state(snap.connected, reachable).to_string(),
                     last_handshake: Some(snap.last_handshake),
                     rx: Some(snap.rx),
                     tx: Some(snap.tx),
-                    reachable: compute_reachable(snap.connected, prober(probe_target)),
+                    reachable,
                     error: None,
                 }
             }
@@ -1129,12 +1085,12 @@ fn handle_authenticated_request(
         HelperCommand::Status => query_real_status(runner, state, prober),
         HelperCommand::SetKillswitch { on } => {
             #[cfg(target_os = "windows")]
-            let res = if on {
+            let res: Result<(), String> = if on {
                 let ep = state.active_endpoint.clone();
                 let tip = state.active_tunnel_ip.clone();
-                apply_killswitch_rules_windows(runner, ep.as_deref(), tip.as_deref(), state)
+                arm_windows_killswitch(runner, ep.as_deref(), tip.as_deref(), state)
             } else {
-                remove_killswitch_rules_windows(runner, state)
+                disarm_windows_killswitch(runner, state).map(|_| ())
             };
             #[cfg(not(target_os = "windows"))]
             let res = if on {
@@ -1175,6 +1131,19 @@ fn handle_authenticated_request(
 
 fn recover_persisted_state(runner: &dyn NetRunner, state: &mut HelperState) -> Result<(), String> {
     if !state.state_path.exists() {
+        // A journal without any state means an interrupted session: restore only
+        // what Encling changed. A failed restore keeps the journal (fail closed).
+        #[cfg(windows)]
+        if windows_os::journal_exists() {
+            let owner_sid =
+                helper_owner_sid().unwrap_or_else(|_| windows_policy::SYSTEM_SID.to_string());
+            if let Err(err) = windows_os::recover_firewall(runner, &owner_sid) {
+                eprintln!(
+                    "stale firewall recovery failed (recovery state kept): {}",
+                    windows_policy::redact_message(&err)
+                );
+            }
+        }
         return Ok(());
     }
 
@@ -1191,13 +1160,25 @@ fn recover_persisted_state(runner: &dyn NetRunner, state: &mut HelperState) -> R
             state.active_endpoint = persisted.active_endpoint;
             state.active_tunnel_ip = persisted.active_tunnel_ip;
             state.active_dns = persisted.active_dns;
-            state.prior_win_policies = persisted.prior_win_policies;
+            #[cfg(windows)]
+            {
+                // An interrupted cleanup: state says unarmed but the journal still
+                // exists. Restore the captured policy and drop the journal.
+                if !state.killswitch && windows_os::journal_exists() {
+                    if let Err(err) = disarm_windows_killswitch(runner, state) {
+                        eprintln!(
+                            "stale firewall recovery failed (recovery state kept): {}",
+                            windows_policy::redact_message(&err)
+                        );
+                    }
+                }
+            }
             if state.killswitch {
                 #[cfg(target_os = "windows")]
                 {
                     let ep = state.active_endpoint.clone();
                     let tip = state.active_tunnel_ip.clone();
-                    apply_killswitch_rules_windows(runner, ep.as_deref(), tip.as_deref(), state)?;
+                    arm_windows_killswitch(runner, ep.as_deref(), tip.as_deref(), state)?;
                 }
                 #[cfg(not(target_os = "windows"))]
                 apply_killswitch_rules_linux(runner, state.active_endpoint.as_deref())?;
@@ -1210,7 +1191,7 @@ fn recover_persisted_state(runner: &dyn NetRunner, state: &mut HelperState) -> R
             state.active_endpoint = None;
             state.active_tunnel_ip = None;
             #[cfg(target_os = "windows")]
-            apply_killswitch_rules_windows(runner, None, None, state)?;
+            arm_windows_killswitch(runner, None, None, state)?;
             #[cfg(not(target_os = "windows"))]
             apply_killswitch_rules_linux(runner, None)?;
             Err(err)
@@ -1218,6 +1199,7 @@ fn recover_persisted_state(runner: &dyn NetRunner, state: &mut HelperState) -> R
     }
 }
 
+#[cfg(not(windows))]
 fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, String> {
     let mut len_buf = [0u8; 4];
     reader
@@ -1234,6 +1216,7 @@ fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+#[cfg(not(windows))]
 fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> Result<(), String> {
     let len = u32::try_from(payload.len()).map_err(|_| "payload too large".to_string())?;
     writer
@@ -1275,44 +1258,58 @@ fn load_or_create_token() -> String {
             return tok.trim().to_string();
         }
     }
-    if let Ok(existing) = fs::read_to_string(TOKEN_PATH) {
-        if !existing.trim().is_empty() {
-            return existing.trim().to_string();
+
+    #[cfg(windows)]
+    {
+        let owner_sid =
+            helper_owner_sid().unwrap_or_else(|_| windows_policy::SYSTEM_SID.to_string());
+        // CSPRNG only, persisted with an explicit restrictive DACL. There is no
+        // timestamp/PID fallback: without secure randomness the helper refuses to
+        // start rather than expose the privileged pipe behind a guessable token.
+        // `exit` diverges, so this match is the tail expression on Windows.
+        match windows_os::load_or_create_token(&owner_sid) {
+            Ok(token) => token,
+            Err(err) => {
+                eprintln!(
+                    "helper token unavailable: {}",
+                    windows_policy::redact_message(&err)
+                );
+                std::process::exit(1);
+            }
         }
     }
-    let mut buf = [0u8; 32];
+
     #[cfg(unix)]
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut buf);
-    }
-    #[cfg(not(unix))]
     {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let pid = std::process::id() as u128;
-        let seed = nanos ^ (pid << 64);
-        buf[..16].copy_from_slice(&seed.to_le_bytes());
-        buf[16..].copy_from_slice(&(!seed).to_be_bytes());
+        if let Ok(existing) = fs::read_to_string(TOKEN_PATH) {
+            if !existing.trim().is_empty() {
+                return existing.trim().to_string();
+            }
+        }
+        let mut buf = [0u8; 32];
+        let mut filled = false;
+        if let Ok(mut f) = fs::File::open("/dev/urandom") {
+            filled = f.read_exact(&mut buf).is_ok();
+        }
+        if !filled {
+            eprintln!("secure random generator unavailable; refusing to create a helper token");
+            std::process::exit(1);
+        }
+        let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+        if let Some(parent) = Path::new(TOKEN_PATH).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o640)
+            .open(TOKEN_PATH)
+        {
+            let _ = f.write_all(token.as_bytes());
+        }
+        token
     }
-    let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
-    if let Some(parent) = Path::new(TOKEN_PATH).parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    #[cfg(unix)]
-    if let Ok(mut f) = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o640)
-        .open(TOKEN_PATH)
-    {
-        let _ = f.write_all(token.as_bytes());
-    }
-    #[cfg(not(unix))]
-    let _ = fs::write(TOKEN_PATH, &token);
-    token
 }
 
 #[cfg(unix)]
@@ -1349,155 +1346,151 @@ fn handle_client(
 
 #[cfg(windows)]
 fn run_windows_pipe_server(runner: &dyn NetRunner, key_dir: &Path, state: &mut HelperState) {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
-    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+    let owner_sid = match helper_owner_sid() {
+        Ok(sid) => sid,
+        Err(err) => {
+            // Without a known owner SID the pipe DACL cannot be scoped; fail closed.
+            eprintln!("refusing to serve IPC without an owner SID: {err}");
+            return;
+        }
     };
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
-
-    let pipe_wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
-    // SDDL: SYSTEM (GA), Built-in Admins (GA), Authenticated Users (GRGW); remote clients rejected.
-    let sddl: Vec<u16> = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
 
     loop {
-        let mut sd = null_mut();
-        let ok = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                1, // SDDL_REVISION_1
-                &mut sd,
-                null_mut(),
-            )
-        };
-        if ok == 0 {
-            panic!("failed to build named pipe security descriptor");
-        }
-
-        let mut sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd,
-            bInheritHandle: 0,
+        let handle = match windows_os::create_pipe(&owner_sid, 4) {
+            Ok(handle) => handle,
+            Err(err) => {
+                eprintln!("failed to create helper pipe: {err}");
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
         };
 
-        let handle = unsafe {
-            CreateNamedPipeW(
-                pipe_wide.as_ptr(),
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                MAX_FRAME_BYTES as u32,
-                MAX_FRAME_BYTES as u32,
-                0,
-                &mut sa,
-            )
-        };
-        unsafe { LocalFree(sd) };
-
-        if handle == INVALID_HANDLE_VALUE {
-            std::thread::sleep(std::time::Duration::from_secs(1));
+        if !windows_os::wait_for_client(handle) {
+            windows_os::close(handle);
             continue;
         }
 
-        let connected = unsafe { ConnectNamedPipe(handle, null_mut()) } != 0;
-        if connected {
-            let mut len_buf = [0u8; 4];
-            let mut read = 0u32;
-            let got_len =
-                unsafe { ReadFile(handle, len_buf.as_mut_ptr(), 4, &mut read, null_mut()) } != 0
-                    && read == 4;
-            if got_len {
-                let len = u32::from_be_bytes(len_buf) as usize;
-                if len > 0 && len <= MAX_FRAME_BYTES {
-                    let mut payload = vec![0u8; len];
-                    let mut offset = 0usize;
-                    while offset < len {
-                        let mut chunk_read = 0u32;
-                        let r = unsafe {
-                            ReadFile(
-                                handle,
-                                payload[offset..].as_mut_ptr(),
-                                (len - offset) as u32,
-                                &mut chunk_read,
-                                null_mut(),
-                            )
-                        };
-                        if r == 0 || chunk_read == 0 {
-                            break;
-                        }
-                        offset += chunk_read as usize;
-                    }
-                    if offset == len {
-                        let reply = match serde_json::from_slice::<HelperRequest>(&payload) {
-                            Ok(req) => handle_authenticated_request(
-                                runner,
-                                key_dir,
-                                req,
-                                state,
-                                true,
-                                &probe_tunnel_resolver,
-                            ),
-                            Err(err) => {
-                                let mut reply = HelperReply::basic(false, "error");
-                                reply.error = Some(format!("invalid command: {err}"));
-                                reply
-                            }
-                        };
-                        if let Ok(bytes) = serde_json::to_vec(&reply) {
-                            if let Ok(rlen) = u32::try_from(bytes.len()) {
-                                let mut out = Vec::with_capacity(4 + bytes.len());
-                                out.extend_from_slice(&rlen.to_be_bytes());
-                                out.extend_from_slice(&bytes);
-                                let mut written = 0u32;
-                                unsafe {
-                                    WriteFile(
-                                        handle,
-                                        out.as_ptr(),
-                                        out.len() as u32,
-                                        &mut written,
-                                        null_mut(),
-                                    );
-                                    FlushFileBuffers(handle);
-                                }
-                            }
-                        }
-                    }
-                }
+        // Per-connection authorization: only the installing user, SYSTEM, or an
+        // administrator may drive privileged commands through this pipe.
+        let client_authorized = windows_os::client_sid(handle)
+            .map(|sid| windows_policy::client_is_authorized(&sid, &owner_sid))
+            .unwrap_or(false);
+
+        let outcome = (|| -> Result<HelperReply, String> {
+            let payload = windows_os::read_frame(
+                handle,
+                windows_policy::MAX_IPC_FRAME_BYTES,
+                windows_policy::IPC_IO_TIMEOUT_MS,
+            )?;
+            windows_policy::validate_ipc_frame(&payload)?;
+            let req: HelperRequest =
+                serde_json::from_slice(&payload).map_err(|e| format!("invalid command: {e}"))?;
+            // Unknown commands and invalid state transitions are rejected before
+            // the privileged handler runs (W12).
+            windows_policy::validate_transition(
+                command_name(&req.command),
+                state.connected,
+                false,
+            )?;
+            Ok(handle_authenticated_request(
+                runner,
+                key_dir,
+                req,
+                state,
+                client_authorized,
+                &probe_tunnel_resolver,
+            ))
+        })();
+
+        let reply = match outcome {
+            Ok(reply) => reply,
+            Err(err) => {
+                let mut reply = HelperReply::basic(false, "error");
+                reply.error = Some(windows_policy::redact_message(&err));
+                reply
             }
-            unsafe { DisconnectNamedPipe(handle) };
+        };
+
+        if let Ok(bytes) = serde_json::to_vec(&reply) {
+            let _ = windows_os::write_frame(handle, &bytes);
+            windows_os::flush(handle);
         }
-        unsafe { CloseHandle(handle) };
+        windows_os::disconnect(handle);
+        windows_os::close(handle);
     }
+}
+
+/// Body of the helper service (and of a console run for development).
+#[cfg(windows)]
+fn windows_service_body() {
+    let runner = SystemNetRunner;
+    let token = load_or_create_token();
+    let mut state = HelperState::new(token, resolve_state_path());
+    if let Err(err) = recover_persisted_state(&runner, &mut state) {
+        eprintln!(
+            "state recovery warning (failed closed): {}",
+            windows_policy::redact_message(&err)
+        );
+    }
+
+    spawn_windows_watchdog();
+    run_windows_pipe_server(&runner, &windows_os::data_dir(), &mut state);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let runner = SystemNetRunner;
 
+    #[cfg(windows)]
+    {
+        // Installer/upgrader entry point. Idempotent so repeated installs and
+        // upgrades converge on the same identity, files, and services.
+        if args.iter().any(|a| a == "--install") {
+            let sid = match windows_os::current_user_sid() {
+                Ok(sid) => sid,
+                Err(err) => {
+                    eprintln!("install failed: {}", windows_policy::redact_message(&err));
+                    std::process::exit(1);
+                }
+            };
+            if let Err(err) = windows_os::install(&sid) {
+                eprintln!("install failed: {}", windows_policy::redact_message(&err));
+                std::process::exit(1);
+            }
+            println!("encling-helper installed for {sid}");
+            return;
+        }
+
+        if args.iter().any(|a| a == "--uninstall") {
+            let sid = helper_owner_sid().unwrap_or_else(|_| windows_policy::SYSTEM_SID.to_string());
+            if let Err(err) = windows_os::uninstall(&runner, &sid) {
+                eprintln!("uninstall failed: {}", windows_policy::redact_message(&err));
+                std::process::exit(1);
+            }
+            println!("encling-helper uninstalled");
+            return;
+        }
+    }
+
     if args.iter().any(|a| a == "--recover-firewall") {
         let mut state = HelperState::new(String::new(), resolve_state_path());
         if let Err(err) = recover_persisted_state(&runner, &mut state) {
-            eprintln!("firewall recovery warning (failed closed): {err}");
+            eprintln!(
+                "firewall recovery warning (failed closed): {}",
+                windows_policy::redact_message(&err)
+            );
         }
         return;
     }
 
-    let token = load_or_create_token();
-    let mut state = HelperState::new(token, resolve_state_path());
-    if let Err(err) = recover_persisted_state(&runner, &mut state) {
-        eprintln!("state recovery warning (failed closed): {err}");
-    }
-
     #[cfg(unix)]
     {
+        let token = load_or_create_token();
+        let mut state = HelperState::new(token, resolve_state_path());
+        if let Err(err) = recover_persisted_state(&runner, &mut state) {
+            eprintln!("state recovery warning (failed closed): {err}");
+        }
+
         let _ = fs::remove_file(SOCKET_PATH);
         let listener = UnixListener::bind(SOCKET_PATH).expect("failed to bind /run/encling.sock");
         fs::set_permissions(SOCKET_PATH, fs::Permissions::from_mode(0o660))
@@ -1510,9 +1503,12 @@ fn main() {
 
     #[cfg(windows)]
     {
-        let key_dir = Path::new(r"C:\ProgramData\Encling");
-        let _ = fs::create_dir_all(key_dir);
-        run_windows_pipe_server(&runner, key_dir, &mut state);
+        // Launched by the Service Control Manager? Run inside the service.
+        // Otherwise run the same body in console mode for development.
+        if windows_os::run_service_dispatcher() {
+            return;
+        }
+        windows_service_body();
     }
 }
 
@@ -1520,6 +1516,7 @@ fn main() {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    #[cfg(not(windows))]
     use std::io::Cursor;
 
     struct FakeNetRunner {
@@ -1616,6 +1613,7 @@ mod tests {
         assert!(validate_config(&cfg).is_err());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn roundtrips_length_prefixed_frames() {
         let mut buf = Vec::new();
@@ -1655,6 +1653,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_partial_network_config_failure_rolls_back_and_cleans_key() {
         let dir = temp_dir_for_test("rollback");
@@ -1693,6 +1692,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_reachable_requires_fresh_handshake_and_probe() {
         // Pure composition semantics.
@@ -1704,7 +1704,7 @@ mod tests {
         assert_eq!(compute_reachable(false, None), None);
 
         // Status composition through the real handler: fresh handshake + failing
-        // probe must surface reachable=Some(false) while still reporting connected.
+        // probe must surface reachable=Some(false) and must not claim connected.
         let dir = temp_dir_for_test("reachable");
         let runner = FakeNetRunner::new(None);
         let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
@@ -1740,7 +1740,10 @@ mod tests {
             true,
             &failing_probe,
         );
-        assert_eq!(reply.state, "connected");
+        // A failed probe must not be reported as connected: the reply is
+        // derived from verified tunnel state (W12), so a fresh handshake with an
+        // unreachable peer degrades to "connecting" instead of a false "connected".
+        assert_eq!(reply.state, "connecting");
         assert_eq!(reply.reachable, Some(false));
         // Probe must target the resolver recorded at connect time.
         assert_eq!(
@@ -1770,6 +1773,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_connect_stores_resolver_and_disconnect_clears_it() {
         let dir = temp_dir_for_test("resolver-state");
@@ -1880,6 +1884,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_killswitch_nft_and_persistence_across_helper_restart() {
         let dir = temp_dir_for_test("killswitch");
@@ -1941,6 +1946,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_corrupt_helper_state_fails_closed_with_strict_killswitch() {
         let dir = temp_dir_for_test("corrupt_state");
@@ -1968,6 +1974,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn regression_preconnect_killswitch_arms_before_tunnel_up_and_persists_durably() {
         #[cfg(unix)]
@@ -2020,58 +2027,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn regression_windows_config_and_firewall_policy_restoration() {
-        let cfg = sample_config();
-        let conf_text = build_windows_wg_conf(&cfg);
-        assert!(!conf_text.contains("PostUp"));
-        assert!(!conf_text.contains("PreUp"));
-        assert!(conf_text.contains("Address = 10.8.0.2/32, fd00:10:8::2/128"));
-        assert!(conf_text.contains("DNS = 10.8.0.1"));
-
-        let dir = temp_dir_for_test("win_fw");
-        let runner = FakeNetRunner::new(None);
-        *runner.dump_output.borrow_mut() = Ok("\
-Domain Profile Settings:\n\
-Firewall Policy                        BlockInbound,BlockOutbound\n\
-Private Profile Settings:\n\
-Firewall Policy                        AllowInbound,AllowOutbound\n\
-Public Profile Settings:\n\
-Firewall Policy                        BlockInbound,AllowOutbound\n"
-            .to_string());
-
-        let mut state = HelperState::new("tok".to_string(), dir.join("state.json"));
-        apply_killswitch_rules_windows(
-            &runner,
-            Some("198.51.100.10:51820"),
-            Some("10.8.0.2"),
-            &mut state,
-        )
-        .unwrap();
-        {
-            let calls = runner.calls.borrow();
-            assert!(calls
-                .iter()
-                .any(|(c, _)| c.contains("blockinbound,blockoutbound")));
-            assert!(calls
-                .iter()
-                .any(|(c, _)| c.contains("EnclingKillSwitch_AllowEndpoint")));
-        }
-
-        remove_killswitch_rules_windows(&runner, &mut state).unwrap();
-        let calls = runner.calls.borrow();
-        assert!(calls
-            .iter()
-            .any(|(c, _)| c.contains("domainprofile firewallpolicy blockinbound,blockoutbound")));
-        assert!(calls
-            .iter()
-            .any(|(c, _)| c.contains("privateprofile firewallpolicy allowinbound,allowoutbound")));
-        assert!(calls
-            .iter()
-            .any(|(c, _)| c.contains("publicprofile firewallpolicy blockinbound,allowoutbound")));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
+    #[cfg(not(windows))]
     #[test]
     fn regression_missing_state_disconnect_clears_orphaned_killswitch() {
         let dir = temp_dir_for_test("missing_state_disc");
